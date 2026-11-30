@@ -539,7 +539,6 @@ export class TGB_ProductSelection {
             } else {
                 card = this.createProductCard(product);
             }
-
             this.gridEl.appendChild(card);
         });
     }

@@ -47,6 +47,7 @@ class TGB_Assets {
 		);
 
 		wp_register_style(
+<<<<<<< HEAD
 			'tgb-gun-builder-admin-css',
 			TGB_PLUGIN_URL . 'assets/css/gun-builder-admin.css',
 			array(),			TGB_VERSION,
@@ -57,14 +58,23 @@ class TGB_Assets {
 		wp_register_style(
 			'tgb-account-style-css',
 			TGB_PLUGIN_URL . 'assets/css/account-style.css',
+=======
+			'tgb-gun-build-list-css',
+			TGB_PLUGIN_URL . 'assets/css/build-list.css',
+>>>>>>> b027f34ac881e076f72a7113dd01c6073428bbe9
 			array(),
 			TGB_VERSION,
 			'all'
 		);
 
 		wp_register_style(
+<<<<<<< HEAD
 			'tgb-cart-style-css',
 			TGB_PLUGIN_URL . 'assets/css/cart-style.css',
+=======
+			'tgb-gun-builder-cart-css',
+			TGB_PLUGIN_URL . 'assets/css/cart.css',
+>>>>>>> b027f34ac881e076f72a7113dd01c6073428bbe9
 			array(),
 			TGB_VERSION,
 			'all'
@@ -72,70 +82,111 @@ class TGB_Assets {
 
 
 		wp_register_style(
+<<<<<<< HEAD
 			'tgb-card-style-css',
 			TGB_PLUGIN_URL . 'assets/css/card-style.css',
+=======
+			'tgb-gun-builder-category-css',
+			TGB_PLUGIN_URL . 'assets/css/category.css',
+>>>>>>> b027f34ac881e076f72a7113dd01c6073428bbe9
 			array(),
 			TGB_VERSION,
 			'all'
 		);
 
 		wp_register_style(
+<<<<<<< HEAD
 			'tgb-export-module-style-css',
 			TGB_PLUGIN_URL . 'assets/css/export-module-style.css',
+=======
+			'tgb-gun-builder-compatibility-toggle-css',
+			TGB_PLUGIN_URL . 'assets/css/compatibility-toggle.css',
+>>>>>>> b027f34ac881e076f72a7113dd01c6073428bbe9
 			array(),
 			TGB_VERSION,
 			'all'
 		);
 
 		wp_register_style(
+<<<<<<< HEAD
 			'tgb-header-style-css',
 			TGB_PLUGIN_URL . 'assets/css/header-style.css',
+=======
+			'tgb-gun-builder-header-css',
+			TGB_PLUGIN_URL . 'assets/css/header.css',
+>>>>>>> b027f34ac881e076f72a7113dd01c6073428bbe9
 			array(),
 			TGB_VERSION,
 			'all'
 		);
 
 		wp_register_style(
+<<<<<<< HEAD
 			'tgb-mobile-style-css',
 			TGB_PLUGIN_URL . 'assets/css/mobile-style.css',
+=======
+			'tgb-gun-builder-item-card-css',
+			TGB_PLUGIN_URL . 'assets/css/item-card.css',
+>>>>>>> b027f34ac881e076f72a7113dd01c6073428bbe9
 			array(),
 			TGB_VERSION,
 			'all'
 		);
 
 		wp_register_style(
+<<<<<<< HEAD
 			'tgb-modal-style-css',
 			TGB_PLUGIN_URL . 'assets/css/modal-style.css',
+=======
+			'tgb-gun-builder-mobile-css',
+			TGB_PLUGIN_URL . 'assets/css/mobile.css',
+>>>>>>> b027f34ac881e076f72a7113dd01c6073428bbe9
 			array(),
 			TGB_VERSION,
 			'all'
 		);
 
 		wp_register_style(
+<<<<<<< HEAD
 			'tgb-nav-bar-style-css',
 			TGB_PLUGIN_URL . 'assets/css/nav-bar-style.css',
+=======
+			'tgb-gun-builder-root-css',
+			TGB_PLUGIN_URL . 'assets/css/root.css',
+>>>>>>> b027f34ac881e076f72a7113dd01c6073428bbe9
 			array(),
 			TGB_VERSION,
 			'all'
 		);
 
 		wp_register_style(
+<<<<<<< HEAD
 			'tgb-notifications-style-css',
 			TGB_PLUGIN_URL . 'assets/css/notifications-style.css',
+=======
+			'tgb-gun-builder-search-bar-css',
+			TGB_PLUGIN_URL . 'assets/css/search-bar.css',
+>>>>>>> b027f34ac881e076f72a7113dd01c6073428bbe9
 			array(),
 			TGB_VERSION,
 			'all'
 		);
 
 		wp_register_style(
+<<<<<<< HEAD
 			'tgb-save-module-style-css',
 			TGB_PLUGIN_URL . 'assets/css/save-module-style.css',
+=======
+			'tgb-gun-builder-size-slider-css',
+			TGB_PLUGIN_URL . 'assets/css/size-slider.css',
+>>>>>>> b027f34ac881e076f72a7113dd01c6073428bbe9
 			array(),
 			TGB_VERSION,
 			'all'
 		);
 
 		wp_register_style(
+<<<<<<< HEAD
 			'tgb-stage-style-css',
 			TGB_PLUGIN_URL . 'assets/css/stage-style.css',
 			array(),
@@ -168,6 +219,16 @@ class TGB_Assets {
 			'all'
 		);			
 
+=======
+			'tgb-gun-builder-stage-css',
+			TGB_PLUGIN_URL . 'assets/css/stage.css',
+			array(),
+			TGB_VERSION,
+			$css_ver,
+			'all'
+		);
+
+>>>>>>> b027f34ac881e076f72a7113dd01c6073428bbe9
 		$export_ver = file_exists( TGB_PLUGIN_DIR . 'assets/js/gun-builder-export.js' ) ? filemtime( TGB_PLUGIN_DIR . 'assets/js/gun-builder-export.js' ) : TGB_VERSION;
 
 		// Part 7 High-Quality PNG Export module.
@@ -390,10 +451,25 @@ class TGB_Assets {
 		wp_enqueue_style('tgb-nav-bar-style-css');
 		wp_enqueue_style('tgb-search-bar-style-css');
 
+<<<<<<< HEAD
 		wp_enqueue_style('tgb-notifications-style-css');
 		wp_enqueue_style('tgb-save-module-style-css');
 		wp_enqueue_style('tgb-share-module-style-css');
 		wp_enqueue_style('tgb-stage-style-css');
+=======
+		wp_enqueue_style('tgb-gun-builder-css');
+		wp_enqueue_style('tgb-gun-builder-cart-css');
+		wp_enqueue_style('tgb-gun-builder-category-css');
+		wp_enqueue_style('tgb-gun-builder-compatibility-toggle-css');
+		wp_enqueue_style('tgb-gun-builder-header-css');
+		wp_enqueue_style('tgb-gun-builder-item-card-css');
+		wp_enqueue_style('tgb-gun-builder-mobile-css');
+		wp_enqueue_style('tgb-gun-builder-root-css');
+		wp_enqueue_style('tgb-gun-builder-search-bar-css');
+		wp_enqueue_style('tgb-gun-builder-size-slider-css');
+		wp_enqueue_style('tgb-gun-builder-stage-css');
+		wp_enqueue_style('tgb-gun-build-list-css');
+>>>>>>> b027f34ac881e076f72a7113dd01c6073428bbe9
 
 		wp_enqueue_script_module('tgb-gun-builder-js');
 		wp_enqueue_script_module('tgb-build-state-js');
