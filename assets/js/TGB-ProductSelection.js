@@ -206,7 +206,7 @@ export class TGB_ProductSelection {
                 if (img.classList.contains("tgb-layer--base")) {
             
                     
-                    img.style.left = ( center )+ 'px'; 
+                    img.style.left =  '200px'; 
 
                    // TGB_Interactions.updateDebugHUD("Base", imgHeight, imgWidth, slider.value);
                 }else{
