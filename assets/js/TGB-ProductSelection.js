@@ -213,16 +213,16 @@ export class TGB_ProductSelection {
                    
                     let positionX = parseInt(img.style.left.substring(0, img.style.left.length-2))
                       let positionY = parseInt(img.style.top.substring(0, img.style.top.length-2))
-                        console.log(`position from center (${center - positionX},${centerHeight - positionY})`)
+                        
                     
                         if(positionX > center){
                             positionX = positionX + ((positionX - center) * slider.value)
-                            console.log(positionX);
+                          
                             
                             
                         }else{
                           positionX = positionX + ((center - positionX) * slider.value)
-                            console.log(positionX);
+                           
                             
                         }
                 }
@@ -251,7 +251,7 @@ export class TGB_ProductSelection {
     renderSubcategoryNav() {
         if (!this.subnavEl) return;
         const activeCat = this.categories.find(c => String(c.id) === String(this.activeCategoryKey));
-        console.log(activeCat);
+        
         
         if (
             !activeCat ||
@@ -358,11 +358,12 @@ export class TGB_ProductSelection {
         }
 
         // If selecting a part category or rails but no Base Gun selected yet
-            
-        if (!document.querySelector('.tgb-layer--base')) {
-            this.showStatus("Choose a base platform above to begin selecting compatible components.", false);
-            return;
-        }
+                   
+                    if (!sessionStorage.getItem("current_build") && !new URLSearchParams().get('product_id')) {
+                    this.showStatus("Choose a base platform above to begin selecting compatible components.", false);
+                    return;
+                }
+
 
         // Fresh fetch
         const controller = new AbortController();
@@ -406,6 +407,8 @@ export class TGB_ProductSelection {
                 this.productRegistry.set(p.id, p);
             });
 
+            
+
             // // Save in cache
             // this.categoryCache.set(cacheKey, {
             //     items: items,
@@ -418,7 +421,6 @@ export class TGB_ProductSelection {
             this.renderProducts(items);
             this.updateLoadMoreAction(hasMore);
 
-            sessionStorage.setItem("product_registry", JSON.stringify(Object.fromEntries(this.productRegistry)));
         } catch (err) {
             if (err.name === "AbortError") {
                 // Intentionally cancelled by rapid switching
@@ -532,13 +534,17 @@ export class TGB_ProductSelection {
     renderProducts(items) {
         this.gridEl.textContent = "";
         const currentBase = this.buildState.getBaseGun();
-        let baseProduct = currentBase ? this.productRegistry.get(currentBase.productId) : null;
+        let baseProduct = currentBase ? this.productRegistry.get(currentBase.productId) : false;
+              
         if (!baseProduct) {
             baseProduct = this.productRegistry.get(currentBase.productId.toString());
         }
+
+
         const installedRails = this.buildState && this.buildState.getRails ? this.buildState.getRails() : [];
 
         // Strict filtering: only display compatible components / rails
+        
         const visibleItems = (items || []).filter(product => {
             if (product.role === "base_gun") return true;
             if (!baseProduct) return false;

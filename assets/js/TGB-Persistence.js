@@ -547,7 +547,7 @@ export	class TGB_Persistence {
 						productSelection.syncSidebar();
 					}
 				}
-
+				productSelection.switchCategory(64);
 				// Save clean normalized final state at end of successful restore (Section 4)
 				this.isRestoring = false;
 				if (this.guestBuildManager) {
