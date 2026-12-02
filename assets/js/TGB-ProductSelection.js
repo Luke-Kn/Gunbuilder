@@ -92,15 +92,12 @@ export class TGB_ProductSelection {
         this.renderSizeSlider();
 
         this.enableSearchBar();
-        if (typeof this.navEl.children[0] != "undefined") {
-            this.navEl.children[0].click();
-        }
+ 
 
         // 6. Initial sync with current build state
         this.syncSidebar();
 
         this.switchCategory(64);
-        this.fetchCategoryProducts(64);
     }
 
     /**
@@ -254,6 +251,8 @@ export class TGB_ProductSelection {
     renderSubcategoryNav() {
         if (!this.subnavEl) return;
         const activeCat = this.categories.find(c => String(c.id) === String(this.activeCategoryKey));
+        console.log(activeCat);
+        
         if (
             !activeCat ||
             activeCat.id === "base_gun" ||
@@ -295,6 +294,8 @@ export class TGB_ProductSelection {
      * @param {boolean} [forceRefresh=false]
      */
     async switchCategory(categoryKey, forceRefresh = false) {
+
+        
         categoryKey = String(categoryKey);
         // Cancel any pending in-flight request
         if (this.activeAbortController) {
@@ -357,12 +358,7 @@ export class TGB_ProductSelection {
         }
 
         // If selecting a part category or rails but no Base Gun selected yet
-        if (targetQueryKey !== "base_gun" && !baseGunId) {
-            this.hideLoading();
-            this.gridEl.textContent = "";
-            if (this.actionsEl) {
-                this.actionsEl.style.display = "none";
-            }
+        if (!document.querySelector('tgb-layer--base')) {
             this.showStatus("Choose a base platform above to begin selecting compatible components.", false);
             return;
         }
