@@ -391,7 +391,7 @@ export class TGB_AccountBuildManager {
 				if (!buildData || !buildData.baseProductId) {
 					throw new Error('Invalid saved build data.');
 				}
-
+				this.currentBuild.handleResetBuild();
 				// Restore configuration into canvas
 				const restoreRes = await this.persistence.restoreBuild(
 					this.catalogClient,
