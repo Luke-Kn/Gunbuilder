@@ -358,7 +358,8 @@ export class TGB_ProductSelection {
         }
 
         // If selecting a part category or rails but no Base Gun selected yet
-        if (!document.querySelector('tgb-layer--base')) {
+            
+        if (!document.querySelector('.tgb-layer--base')) {
             this.showStatus("Choose a base platform above to begin selecting compatible components.", false);
             return;
         }
