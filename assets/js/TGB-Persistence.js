@@ -347,7 +347,9 @@ export	class TGB_Persistence {
 				// Preload image and mount Base Gun
 				await renderer.loadAndRenderBaseGun(baseProduct);
 
-				productSelection.renderSizeSlider(baseProduct)
+				
+				
+				
 				
 				// 2. Resolve and validate Rails and Parts
 				const persistedRails = Array.isArray(persisted.rails) ? persisted.rails : [];

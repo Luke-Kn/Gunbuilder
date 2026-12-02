@@ -43,6 +43,7 @@ export class TGB_ProductSelection {
         this.boundHandleGridClick = this.handleGridClick.bind(this);
         this.boundHandleLoadMore = this.handleLoadMore.bind(this);
         this.boundStateChange = this.handleStateChange.bind(this);
+        this.sliderSet = false;
     }
 
     /**
@@ -180,27 +181,55 @@ export class TGB_ProductSelection {
         let base = this.buildState.getBaseGun();
 
         const slider = document.getElementById("sizeSlider");
+        removeEventListener('input',slider)
         let currentBaseGunGeometry = TGB_Utility.calculateProductGeometry(base);
         let currentStageGeometry = TGB_Utility.calculateStageGeometry(currentBaseGunGeometry);
 
+        if(!this.sliderSet){
         slider.addEventListener("input", () => {
-            let imgWidth;
-            let imgHeight;
-            document.querySelectorAll(".tgb-layer").forEach(img => {
-                let imgWidth = slider.value * img.dataset.tgbWidth;
-                let imgHeight = slider.value * img.dataset.tgbHeight;
+           this.sliderSet = true; 
+            document.querySelectorAll(".tgb-layer").forEach(img => this.sizeChange(img, slider , currentStageGeometry));
+            
+        });
+        }
+      
+        
+    }
+    
+    sizeChange(img, slider, currentStageGeometry){
 
-                img.style.width = imgWidth + "px";
-                img.style.height = imgHeight + "px";
+            
+                 let center = currentStageGeometry.stageWidth / 2
+                 let centerHeight =  currentStageGeometry.stageHeight / 2
+               
+                
+                img.style.transform = `scale(${slider.value})`;
+                img.style.transform = `scale(${slider.value})`;
 
                 if (img.classList.contains("tgb-layer--base")) {
-                    img.style.marginLeft = (currentStageGeometry.stageWidth - imgWidth) / 2 - 160 + "px";
+            
+                    
+                    img.style.left = ( center )+ 'px'; 
 
-                    TGB_Interactions.updateDebugHUD("Base", imgHeight, imgWidth, slider.value);
+                   // TGB_Interactions.updateDebugHUD("Base", imgHeight, imgWidth, slider.value);
+                }else{
+                   
+                    let positionX = parseInt(img.style.left.substring(0, img.style.left.length-2))
+                      let positionY = parseInt(img.style.top.substring(0, img.style.top.length-2))
+                        console.log(`position from center (${center - positionX},${centerHeight - positionY})`)
+                    
+                        if(positionX > center){
+                            positionX = positionX + ((positionX - center) * slider.value)
+                            console.log(positionX);
+                            
+                            
+                        }else{
+                          positionX = positionX + ((center - positionX) * slider.value)
+                            console.log(positionX);
+                            
+                        }
                 }
-            });
-        });
-    }
+            }
 
     async enableSearchBar() {
         let search_bar = document.getElementById("tgb-search-bar");
