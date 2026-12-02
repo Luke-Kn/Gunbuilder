@@ -1,0 +1,407 @@
+/* Mobile Standard (<= 480px, covers 430px, 390px, 375px) */
+@media (max-width: 480px) {
+    #taktik-gun-builder {
+        padding: 10px 8px;
+        border-radius: var(--tgb-radius-md);
+        gap: 12px;
+    }
+
+    .tgb-workspace {
+        gap: 12px;
+    }
+
+    .tgb-header {
+        padding-bottom: 10px;
+    }
+
+    .tgb-title {
+        font-size: 18px;
+    }
+
+    .tgb-subtitle {
+        font-size: 12px;
+    }
+
+    .tgb-viewport-container {
+        min-height: 240px;
+        padding: 8px;
+    }
+
+    .tgb-stage-viewport {
+        min-height: 220px;
+    }
+
+    .tgb-category-nav {
+        padding: 4px 4px 8px 4px;
+        gap: 6px;
+    }
+
+    .tgb-category-btn {
+        padding: 6px 14px;
+        font-size: 12.5px;
+    }
+
+    .tgb-catalog-grid,
+    .tgb-catalog-loading {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8px;
+    }
+
+    .tgb-product-card {
+        padding: 8px;
+        gap: 6px;
+    }
+
+    .tgb-card-thumb {
+        height: 95px;
+        padding: 4px;
+    }
+
+    .tgb-card-title {
+        font-size: 12px;
+        min-height: 32px;
+    }
+
+    .tgb-card-price {
+        font-size: 12.5px;
+    }
+
+    .tgb-btn {
+        min-height: 36px;
+        padding: 6px 8px;
+        font-size: 12px;
+    }
+
+    .tgb-panel-header {
+        padding: 9px 12px;
+    }
+
+    .tgb-panel-title {
+        font-size: 13.5px;
+    }
+
+    .tgb-panel-body {
+        padding: 10px 12px;
+        gap: 8px;
+    }
+
+    .tgb-current-base-card {
+        padding: 9px 11px;
+        gap: 4px;
+    }
+
+    .tgb-placeholder-notice {
+        padding: 10px 12px;
+    }
+
+    .tgb-placeholder-notice p {
+        font-size: 12px;
+        line-height: 1.4;
+    }
+
+    .tgb-build-item-row {
+        padding: 6px 8px;
+        gap: 8px;
+    }
+
+    .tgb-build-item-thumb-wrap {
+        width: 48px;
+        height: 36px;
+    }
+
+    .tgb-build-item-name {
+        font-size: 12px;
+    }
+
+    .tgb-build-item-meta {
+        font-size: 11px;
+        gap: 6px;
+    }
+
+    .tgb-build-item-remove {
+        width: 26px;
+        height: 26px;
+    }
+
+    .tgb-build-summary {
+        padding: 10px 12px;
+    }
+
+    .tgb-summary-value--price {
+        font-size: 16px;
+    }
+
+    .tgb-state-title {
+        font-size: 15px;
+    }
+
+    .tgb-state-desc {
+        font-size: 12px;
+    }
+
+    .tgb-add-to-cart-btn {
+        min-height: 44px;
+        padding: 11px 16px;
+        font-size: 13.5px;
+    }
+
+    .tgb-cart-feedback {
+        padding: 8px 10px;
+        font-size: 12px;
+    }
+}
+
+/* Mobile Small (<= 360px, covers 320px) */
+@media (max-width: 360px) {
+    .tgb-catalog-grid,
+    .tgb-catalog-loading {
+        grid-template-columns: 1fr;
+        gap: 10px;
+    }
+
+    .tgb-card-thumb {
+        height: 120px;
+    }
+
+    .tgb-build-item-meta {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+    }
+
+    .tgb-add-to-cart-btn {
+        padding: 10px 12px;
+        font-size: 13px;
+    }
+}
+
+/* Category Navigation Strip */
+.tgb-category-nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 6px 10px 6px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--tgb-border) transparent;
+}
+
+.tgb-category-nav::-webkit-scrollbar {
+    height: 4px;
+}
+
+.tgb-category-nav::-webkit-scrollbar-thumb {
+    background: var(--tgb-border);
+    border-radius: 4px;
+}
+
+.tgb-category-btn {
+    flex-shrink: 0;
+    background: var(--tgb-bg-surface-elevated);
+    color: var(--tgb-text-muted);
+    border: 1px solid var(--tgb-border);
+    border-radius: 9999px;
+    padding: 8px 18px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+    outline: none;
+}
+
+.tgb-category-btn:hover {
+    color: var(--tgb-text-main);
+    border-color: var(--tgb-border-focus);
+    background: #1f2737;
+}
+
+.tgb-category-btn:focus-visible {
+    border-color: var(--tgb-accent);
+    box-shadow: 0 0 0 2px var(--tgb-accent-soft);
+}
+
+.tgb-category-btn.is-active {
+    color: #ffffff;
+    background: var(--tgb-accent);
+    border-color: var(--tgb-accent);
+    box-shadow: 0 2px 10px rgba(230, 126, 34, 0.35);
+}
+
+/* Mobile Small (<= 360px, covers 320px) */
+@media (max-width: 360px) {
+    .tgb-catalog-grid,
+    .tgb-catalog-loading {
+        grid-template-columns: 1fr;
+        gap: 10px;
+    }
+
+    .tgb-card-thumb {
+        height: 120px;
+    }
+
+    .tgb-build-item-meta {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+    }
+
+    .tgb-add-to-cart-btn {
+        padding: 10px 12px;
+        font-size: 13px;
+    }
+}
+
+/* Mobile Standard (<= 480px, covers 430px, 390px, 375px) */
+@media (max-width: 480px) {
+    #taktik-gun-builder {
+        padding: 10px 8px;
+        border-radius: var(--tgb-radius-md);
+        gap: 12px;
+    }
+
+    .tgb-workspace {
+        gap: 12px;
+    }
+
+    .tgb-header {
+        padding-bottom: 10px;
+    }
+
+    .tgb-title {
+        font-size: 18px;
+    }
+
+    .tgb-subtitle {
+        font-size: 12px;
+    }
+
+    .tgb-viewport-container {
+        min-height: 240px;
+        padding: 8px;
+    }
+
+    .tgb-stage-viewport {
+        min-height: 220px;
+    }
+
+    .tgb-category-nav {
+        padding: 4px 4px 8px 4px;
+        gap: 6px;
+    }
+
+    .tgb-category-btn {
+        padding: 6px 14px;
+        font-size: 12.5px;
+    }
+
+    .tgb-catalog-grid,
+    .tgb-catalog-loading {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8px;
+    }
+
+    .tgb-product-card {
+        padding: 8px;
+        gap: 6px;
+    }
+
+    .tgb-card-thumb {
+        height: 95px;
+        padding: 4px;
+    }
+
+    .tgb-card-title {
+        font-size: 12px;
+        min-height: 32px;
+    }
+
+    .tgb-card-price {
+        font-size: 12.5px;
+    }
+
+    .tgb-btn {
+        min-height: 36px;
+        padding: 6px 8px;
+        font-size: 12px;
+    }
+
+    .tgb-panel-header {
+        padding: 9px 12px;
+    }
+
+    .tgb-panel-title {
+        font-size: 13.5px;
+    }
+
+    .tgb-panel-body {
+        padding: 10px 12px;
+        gap: 8px;
+    }
+
+    .tgb-current-base-card {
+        padding: 9px 11px;
+        gap: 4px;
+    }
+
+    .tgb-placeholder-notice {
+        padding: 10px 12px;
+    }
+
+    .tgb-placeholder-notice p {
+        font-size: 12px;
+        line-height: 1.4;
+    }
+
+    .tgb-build-item-row {
+        padding: 6px 8px;
+        gap: 8px;
+    }
+
+    .tgb-build-item-thumb-wrap {
+        width: 48px;
+        height: 36px;
+    }
+
+    .tgb-build-item-name {
+        font-size: 12px;
+    }
+
+    .tgb-build-item-meta {
+        font-size: 11px;
+        gap: 6px;
+    }
+
+    .tgb-build-item-remove {
+        width: 26px;
+        height: 26px;
+    }
+
+    .tgb-build-summary {
+        padding: 10px 12px;
+    }
+
+    .tgb-summary-value--price {
+        font-size: 16px;
+    }
+
+    .tgb-state-title {
+        font-size: 15px;
+    }
+
+    .tgb-state-desc {
+        font-size: 12px;
+    }
+
+    .tgb-add-to-cart-btn {
+        min-height: 44px;
+        padding: 11px 16px;
+        font-size: 13.5px;
+    }
+
+    .tgb-cart-feedback {
+        padding: 8px 10px;
+        font-size: 12px;
+    }
+}

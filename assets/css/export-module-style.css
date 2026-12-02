@@ -1,0 +1,356 @@
+/* ==========================================================================
+   Part 7 â€” High-Quality PNG Export & Specification Sheet Styles
+   ========================================================================== */
+
+/* Toolbar Export Button */
+.tgb-btn-build--export {
+    color: #38bdf8 !important;
+}
+.tgb-btn-build--export:hover:not(:disabled) {
+    background: rgba(56, 189, 248, 0.12) !important;
+    border-color: rgba(56, 189, 248, 0.4) !important;
+    color: #7dd3fc !important;
+}
+.tgb-btn-build--export.is-disabled,
+.tgb-btn-build--export:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: auto;
+}
+
+/* -----------------------------------------------------------------------------
+ * Feature 2: Modern Export PNG Modal & Live Preview
+ * ----------------------------------------------------------------------------- */
+.tgb-modal-panel--export {
+    max-width: 620px;
+    width: 92%;
+}
+
+.tgb-export-info {
+    background: var(--tgb-bg-canvas);
+    border: 1px solid var(--tgb-border);
+    border-radius: var(--tgb-radius-sm);
+    padding: 12px 16px;
+    margin-bottom: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.tgb-export-info__name {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--tgb-text-main);
+    letter-spacing: 0.2px;
+}
+
+.tgb-export-info__meta {
+    font-size: 12.5px;
+    color: var(--tgb-text-muted);
+}
+
+/* Live Assembled Preview Stage */
+.tgb-export-preview {
+    margin-bottom: 16px;
+}
+
+.tgb-export-preview-stage {
+    height: 170px;
+    border-radius: var(--tgb-radius-sm);
+    border: 1px solid var(--tgb-border);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    transition: background 0.2s ease;
+    background-color: #0d121c;
+    background-image:
+        linear-gradient(45deg, #151d2c 25%, transparent 25%), linear-gradient(-45deg, #151d2c 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #151d2c 75%), linear-gradient(-45deg, transparent 75%, #151d2c 75%);
+    background-size: 16px 16px;
+    background-position:
+        0 0,
+        0 8px,
+        8px -8px,
+        -8px 0;
+}
+
+.tgb-export-preview-stage.is-white-bg {
+    background: #ffffff !important;
+}
+
+.tgb-export-preview-stage canvas {
+    max-width: 95%;
+    max-height: 90%;
+    object-fit: contain;
+    display: block;
+}
+
+.tgb-export-options {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.tgb-export-fieldset {
+    border: 1px solid var(--tgb-border);
+    border-radius: var(--tgb-radius-sm);
+    padding: 12px 14px;
+    margin: 0;
+    background: rgba(10, 13, 20, 0.4);
+}
+
+.tgb-export-legend {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--tgb-text-muted);
+    padding: 0 6px;
+}
+
+.tgb-export-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+    margin-top: 6px;
+}
+
+.tgb-export-cards-grid--resolutions {
+    grid-template-columns: repeat(3, 1fr);
+}
+
+@media (max-width: 580px) {
+    .tgb-export-cards-grid,
+    .tgb-export-cards-grid--resolutions {
+        grid-template-columns: 1fr;
+    }
+}
+
+.tgb-export-option-card {
+    background: var(--tgb-bg-surface-elevated);
+    border: 1px solid var(--tgb-border);
+    border-radius: var(--tgb-radius-sm);
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    position: relative;
+    transition: all 0.15s ease;
+    user-select: none;
+}
+
+.tgb-export-option-card:hover {
+    background: #1c2637;
+    border-color: var(--tgb-border-focus);
+}
+
+.tgb-export-option-card.is-selected {
+    border-color: var(--tgb-accent) !important;
+    background: var(--tgb-accent-soft) !important;
+    box-shadow: 0 0 0 1px var(--tgb-accent);
+}
+
+.tgb-export-option-card__radio {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid var(--tgb-text-dim);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.15s ease;
+}
+
+.tgb-export-option-card.is-selected .tgb-export-option-card__radio {
+    border-color: var(--tgb-accent);
+    background: var(--tgb-accent);
+    box-shadow: inset 0 0 0 3px var(--tgb-bg-surface);
+}
+
+.tgb-export-preview-swatch {
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    border: 1px solid var(--tgb-border);
+    flex-shrink: 0;
+}
+
+.tgb-export-preview-swatch--checker {
+    background-color: #0d121c;
+    background-image:
+        linear-gradient(45deg, #2a374d 25%, transparent 25%), linear-gradient(-45deg, #2a374d 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #2a374d 75%), linear-gradient(-45deg, transparent 75%, #2a374d 75%);
+    background-size: 8px 8px;
+}
+
+.tgb-export-preview-swatch--white {
+    background: #ffffff;
+}
+
+.tgb-export-option-card__content {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.tgb-export-option-card__content strong {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--tgb-text-main);
+}
+
+.tgb-export-option-card__content small {
+    font-size: 11px;
+    color: var(--tgb-text-muted);
+}
+
+.tgb-export-rec-badge {
+    position: absolute;
+    top: -7px;
+    right: 8px;
+    background: var(--tgb-accent);
+    color: #ffffff;
+    font-size: 9px;
+    font-weight: 700;
+    text-transform: uppercase;
+    padding: 1px 6px;
+    border-radius: 3px;
+    letter-spacing: 0.04em;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+.tgb-export-res-dim {
+    font-size: 10.5px;
+    color: var(--tgb-accent);
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-weight: 600;
+}
+
+/* Specification Sheet Option */
+.tgb-export-spec-option {
+    margin-top: 4px;
+}
+
+.tgb-btn-spec-sheet {
+    width: 100% !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    padding: 9px 14px !important;
+    background: transparent !important;
+    border: 1px dashed var(--tgb-border-focus) !important;
+    border-radius: var(--tgb-radius-sm) !important;
+    color: var(--tgb-text-muted) !important;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    cursor: pointer !important;
+    transition: all 0.15s ease !important;
+}
+
+.tgb-btn-spec-sheet:hover {
+    border-color: #38bdf8 !important;
+    color: #38bdf8 !important;
+    background: rgba(56, 189, 248, 0.06) !important;
+}
+
+/* Export Feedback Alert */
+.tgb-export-feedback {
+    margin-top: 14px;
+    padding: 10px 14px;
+    border-radius: var(--tgb-radius-sm);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+}
+
+.tgb-export-feedback--success {
+    background: rgba(34, 197, 94, 0.12);
+    border: 1px solid rgba(34, 197, 94, 0.3);
+    color: #4ade80;
+}
+
+.tgb-export-feedback--error {
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    color: #f87171;
+}
+
+.tgb-export-feedback--info {
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    color: #38bdf8;
+}
+
+/* Modal Actions */
+.tgb-export-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--tgb-border-subtle);
+}
+
+.tgb-modal-cancel {
+    background: var(--tgb-bg-surface-elevated) !important;
+    color: var(--tgb-text-muted) !important;
+    border: 1px solid var(--tgb-border) !important;
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    padding: 8px 16px !important;
+    border-radius: var(--tgb-radius-sm) !important;
+    cursor: pointer !important;
+    transition: all 0.15s ease !important;
+}
+
+.tgb-modal-cancel:hover {
+    background: #222b3d !important;
+    color: var(--tgb-text-main) !important;
+    border-color: var(--tgb-border-focus) !important;
+}
+
+.tgb-btn--download-png {
+    background: var(--tgb-accent) !important;
+    color: #ffffff !important;
+    border: 1px solid var(--tgb-accent-active) !important;
+    font-size: 13px !important;
+    font-weight: 700 !important;
+    padding: 8px 22px !important;
+    border-radius: var(--tgb-radius-sm) !important;
+    cursor: pointer !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    box-shadow: 0 2px 8px rgba(230, 126, 34, 0.3) !important;
+    transition: background 0.15s ease !important;
+}
+
+.tgb-btn--download-png:hover:not(:disabled) {
+    background: var(--tgb-accent-hover) !important;
+}
+
+.tgb-btn--download-png.is-loading {
+    opacity: 0.7;
+    cursor: wait;
+    pointer-events: none;
+}
+
+/* Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+    #taktik-gun-builder,
+    #taktik-gun-builder *,
+    .tgb-my-account-wrap,
+    .tgb-my-account-wrap * {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}

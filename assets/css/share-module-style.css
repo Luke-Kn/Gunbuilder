@@ -1,0 +1,286 @@
+/* =============================================================================
+ * Part 6: Secure Shareable Build Links, Public Viewing & Revocation
+ * ============================================================================= */
+
+/* Toolbar Share Button */
+#taktik-gun-builder .tgb-btn-build--share {
+    background: rgba(30, 41, 59, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #e2e8f0;
+}
+#taktik-gun-builder .tgb-btn-build--share:hover {
+    background: rgba(56, 189, 248, 0.15);
+    border-color: rgba(56, 189, 248, 0.4);
+    color: #38bdf8;
+}
+
+/* Public Shared Build Preview Banner */
+.tgb-shared-preview-banner {
+    background: linear-gradient(135deg, #131b26 0%, #1a2434 100%);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: var(--tgb-radius-md, 8px);
+    padding: 16px 20px;
+    margin-bottom: 20px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+}
+.tgb-shared-banner__content {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+.tgb-shared-banner__icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 42px;
+    height: 42px;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    border-radius: 50%;
+    color: #38bdf8;
+    flex-shrink: 0;
+}
+.tgb-shared-banner__text {
+    flex: 1 1 300px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.tgb-shared-banner__title-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.tgb-shared-banner__badge {
+    display: inline-block;
+    background: rgba(56, 189, 248, 0.15);
+    color: #38bdf8;
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    padding: 3px 8px;
+    border-radius: 4px;
+}
+.tgb-shared-banner__build-name {
+    font-size: 16px;
+    font-weight: 700;
+    color: #f8fafc;
+}
+.tgb-shared-banner__price {
+    font-size: 15px;
+    font-weight: 700;
+    color: #4ade80;
+    background: rgba(74, 222, 128, 0.1);
+    border: 1px solid rgba(74, 222, 128, 0.25);
+    padding: 2px 8px;
+    border-radius: 4px;
+}
+.tgb-shared-banner__subtitle {
+    margin: 0;
+    font-size: 13px;
+    color: #94a3b8;
+    line-height: 1.4;
+}
+.tgb-shared-banner__warnings {
+    margin-top: 4px;
+    font-size: 12px;
+    color: #f59e0b;
+    background: rgba(245, 158, 11, 0.1);
+    border-left: 3px solid #f59e0b;
+    padding: 6px 10px;
+    border-radius: 3px;
+}
+.tgb-shared-banner__actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+}
+.tgb-btn--customize-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: linear-gradient(135deg, #c5a059 0%, #e0be75 100%);
+    color: #0f172a;
+    font-weight: 700;
+    font-size: 14px;
+    padding: 10px 18px;
+    border-radius: 6px;
+    border: none;
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgba(197, 160, 89, 0.3);
+    transition:
+        transform 0.15s ease,
+        box-shadow 0.15s ease;
+}
+.tgb-btn--customize-copy:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 14px rgba(197, 160, 89, 0.45);
+}
+
+/* Read-Only Mode Viewport Adjustments */
+#taktik-gun-builder.tgb-shared-preview-mode .tgb-stage-viewport .tgb-layer--part,
+#taktik-gun-builder.tgb-shared-preview-mode .tgb-stage-viewport .tgb-layer--rail,
+#taktik-gun-builder.tgb-shared-preview-mode .tgb-stage-viewport .tgb-layer-part,
+#taktik-gun-builder.tgb-shared-preview-mode .tgb-stage-viewport .tgb-layer-rail {
+    cursor: default !important;
+}
+
+#taktik-gun-builder.tgb-shared-preview-mode .tgb-build-item-remove {
+    display: none !important;
+}
+
+#taktik-gun-builder.tgb-shared-preview-mode #tgb-add-to-cart-btn {
+    opacity: 0.65;
+    cursor: not-allowed;
+    pointer-events: auto;
+}
+
+/* -----------------------------------------------------------------------------
+ * Feature 3: Modern Share Modal Dialog & Auto-Copy Styles
+ * ----------------------------------------------------------------------------- */
+.tgb-modal-panel--share {
+    max-width: 520px;
+    width: 92%;
+}
+
+.tgb-share-modal-desc {
+    margin: 0 0 16px;
+    font-size: 13.5px;
+    color: var(--tgb-text-muted);
+    line-height: 1.5;
+}
+
+.tgb-share-input-group {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.tgb-share-url-input {
+    flex: 1;
+    background: var(--tgb-bg-canvas) !important;
+    border: 1px solid var(--tgb-border) !important;
+    color: var(--tgb-text-main) !important;
+    font-size: 13px !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+    padding: 10px 14px !important;
+    border-radius: var(--tgb-radius-sm) !important;
+    outline: none !important;
+    transition:
+        border-color 0.15s ease,
+        box-shadow 0.15s ease !important;
+}
+
+.tgb-share-url-input:focus {
+    border-color: var(--tgb-accent) !important;
+    box-shadow: 0 0 0 2px rgba(230, 126, 34, 0.25) !important;
+}
+
+.tgb-btn--copy-link {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 6px !important;
+    white-space: nowrap !important;
+    background: var(--tgb-accent) !important;
+    color: #ffffff !important;
+    border: 1px solid var(--tgb-accent-active) !important;
+    font-weight: 600 !important;
+    font-size: 13px !important;
+    padding: 10px 18px !important;
+    border-radius: var(--tgb-radius-sm) !important;
+    cursor: pointer !important;
+    box-shadow: 0 2px 8px rgba(230, 126, 34, 0.3) !important;
+    transition: background 0.15s ease !important;
+}
+
+.tgb-btn--copy-link:hover {
+    background: var(--tgb-accent-hover) !important;
+}
+
+.tgb-btn--copy-link svg {
+    flex-shrink: 0;
+}
+
+.tgb-share-feedback {
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border-radius: var(--tgb-radius-sm);
+    font-size: 13px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    line-height: 1.4;
+}
+
+.tgb-share-feedback--success {
+    background: rgba(34, 197, 94, 0.12);
+    border: 1px solid rgba(34, 197, 94, 0.3);
+    color: #4ade80;
+}
+
+.tgb-share-feedback--error {
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    color: #f87171;
+}
+
+.tgb-share-feedback--info {
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    color: #7dd3fc;
+}
+
+.tgb-share-expiration-wrap {
+    background: rgba(10, 13, 20, 0.5);
+    border: 1px solid var(--tgb-border-subtle);
+    border-radius: var(--tgb-radius-sm);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.tgb-share-expiration-note {
+    margin: 0;
+    font-size: 12px;
+    color: var(--tgb-text-dim);
+    line-height: 1.4;
+}
+
+.tgb-share-security-note {
+    margin: 0;
+    font-size: 12px;
+    color: var(--tgb-text-muted);
+    line-height: 1.4;
+}
+
+/* My Account Share Badges */
+.tgb-card-share-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 4px;
+}
+
+.tgb-card-share-status--active {
+    background: rgba(34, 197, 94, 0.12);
+    color: #4ade80;
+    border: 1px solid rgba(34, 197, 94, 0.3);
+}
+
+.tgb-card-share-status--revoked {
+    background: rgba(239, 68, 68, 0.12);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.3);
+}
