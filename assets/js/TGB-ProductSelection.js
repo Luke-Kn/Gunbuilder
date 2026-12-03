@@ -43,6 +43,7 @@ export class TGB_ProductSelection {
         this.boundHandleGridClick = this.handleGridClick.bind(this);
         this.boundHandleLoadMore = this.handleLoadMore.bind(this);
         this.boundStateChange = this.handleStateChange.bind(this);
+        this.sliderSet = false;
     }
 
     /**
@@ -91,15 +92,12 @@ export class TGB_ProductSelection {
         this.renderSizeSlider();
 
         this.enableSearchBar();
-        if (typeof this.navEl.children[0] != "undefined") {
-            this.navEl.children[0].click();
-        }
+ 
 
         // 6. Initial sync with current build state
         this.syncSidebar();
 
         this.switchCategory(64);
-        this.fetchCategoryProducts(64);
     }
 
     /**
@@ -180,27 +178,55 @@ export class TGB_ProductSelection {
         let base = this.buildState.getBaseGun();
 
         const slider = document.getElementById("sizeSlider");
+        removeEventListener('input',slider)
         let currentBaseGunGeometry = TGB_Utility.calculateProductGeometry(base);
         let currentStageGeometry = TGB_Utility.calculateStageGeometry(currentBaseGunGeometry);
 
+        if(!this.sliderSet){
         slider.addEventListener("input", () => {
-            let imgWidth;
-            let imgHeight;
-            document.querySelectorAll(".tgb-layer").forEach(img => {
-                let imgWidth = slider.value * img.dataset.tgbWidth;
-                let imgHeight = slider.value * img.dataset.tgbHeight;
+           this.sliderSet = true; 
+            document.querySelectorAll(".tgb-layer").forEach(img => this.sizeChange(img, slider , currentStageGeometry));
+            
+        });
+        }
+      
+        
+    }
+    
+    sizeChange(img, slider, currentStageGeometry){
 
-                img.style.width = imgWidth + "px";
-                img.style.height = imgHeight + "px";
+            
+                 let center = currentStageGeometry.stageWidth / 2
+                 let centerHeight =  currentStageGeometry.stageHeight / 2
+               
+                
+                img.style.transform = `scale(${slider.value})`;
+                img.style.transform = `scale(${slider.value})`;
 
                 if (img.classList.contains("tgb-layer--base")) {
-                    img.style.marginLeft = (currentStageGeometry.stageWidth - imgWidth) / 2 - 160 + "px";
+            
+                    
+                    img.style.left =  '200px'; 
 
-                    TGB_Interactions.updateDebugHUD("Base", imgHeight, imgWidth, slider.value);
+                   // TGB_Interactions.updateDebugHUD("Base", imgHeight, imgWidth, slider.value);
+                }else{
+                   
+                    let positionX = parseInt(img.style.left.substring(0, img.style.left.length-2))
+                      let positionY = parseInt(img.style.top.substring(0, img.style.top.length-2))
+                        
+                    
+                        if(positionX > center){
+                            positionX = positionX + ((positionX - center) * slider.value)
+                          
+                            
+                            
+                        }else{
+                          positionX = positionX + ((center - positionX) * slider.value)
+                           
+                            
+                        }
                 }
-            });
-        });
-    }
+            }
 
     async enableSearchBar() {
         let search_bar = document.getElementById("tgb-search-bar");
@@ -225,6 +251,8 @@ export class TGB_ProductSelection {
     renderSubcategoryNav() {
         if (!this.subnavEl) return;
         const activeCat = this.categories.find(c => String(c.id) === String(this.activeCategoryKey));
+        
+        
         if (
             !activeCat ||
             activeCat.id === "base_gun" ||
@@ -266,6 +294,8 @@ export class TGB_ProductSelection {
      * @param {boolean} [forceRefresh=false]
      */
     async switchCategory(categoryKey, forceRefresh = false) {
+
+        
         categoryKey = String(categoryKey);
         // Cancel any pending in-flight request
         if (this.activeAbortController) {
@@ -328,15 +358,12 @@ export class TGB_ProductSelection {
         }
 
         // If selecting a part category or rails but no Base Gun selected yet
-        if (targetQueryKey !== "base_gun" && !baseGunId) {
-            this.hideLoading();
-            this.gridEl.textContent = "";
-            if (this.actionsEl) {
-                this.actionsEl.style.display = "none";
-            }
-            this.showStatus("Choose a base platform above to begin selecting compatible components.", false);
-            return;
-        }
+                   
+                    if (!sessionStorage.getItem("current_build") && !new URLSearchParams().get('product_id')) {
+                    this.showStatus("Choose a base platform above to begin selecting compatible components.", false);
+                    return;
+                }
+
 
         // Fresh fetch
         const controller = new AbortController();
@@ -380,6 +407,8 @@ export class TGB_ProductSelection {
                 this.productRegistry.set(p.id, p);
             });
 
+            
+
             // // Save in cache
             // this.categoryCache.set(cacheKey, {
             //     items: items,
@@ -392,7 +421,6 @@ export class TGB_ProductSelection {
             this.renderProducts(items);
             this.updateLoadMoreAction(hasMore);
 
-            sessionStorage.setItem("product_registry", JSON.stringify(Object.fromEntries(this.productRegistry)));
         } catch (err) {
             if (err.name === "AbortError") {
                 // Intentionally cancelled by rapid switching
@@ -506,13 +534,17 @@ export class TGB_ProductSelection {
     renderProducts(items) {
         this.gridEl.textContent = "";
         const currentBase = this.buildState.getBaseGun();
-        let baseProduct = currentBase ? this.productRegistry.get(currentBase.productId) : null;
+        let baseProduct = currentBase ? this.productRegistry.get(currentBase.productId) : false;
+              
         if (!baseProduct) {
             baseProduct = this.productRegistry.get(currentBase.productId.toString());
         }
+
+
         const installedRails = this.buildState && this.buildState.getRails ? this.buildState.getRails() : [];
 
         // Strict filtering: only display compatible components / rails
+        
         const visibleItems = (items || []).filter(product => {
             if (product.role === "base_gun") return true;
             if (!baseProduct) return false;

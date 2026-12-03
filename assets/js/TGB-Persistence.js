@@ -347,7 +347,9 @@ export	class TGB_Persistence {
 				// Preload image and mount Base Gun
 				await renderer.loadAndRenderBaseGun(baseProduct);
 
-				productSelection.renderSizeSlider(baseProduct)
+				
+				
+				
 				
 				// 2. Resolve and validate Rails and Parts
 				const persistedRails = Array.isArray(persisted.rails) ? persisted.rails : [];
@@ -545,7 +547,7 @@ export	class TGB_Persistence {
 						productSelection.syncSidebar();
 					}
 				}
-
+				productSelection.switchCategory(64);
 				// Save clean normalized final state at end of successful restore (Section 4)
 				this.isRestoring = false;
 				if (this.guestBuildManager) {

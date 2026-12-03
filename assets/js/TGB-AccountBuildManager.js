@@ -297,6 +297,7 @@ export class TGB_AccountBuildManager {
 
 					if (this.productSelection) {
 						this.productSelection.showNotice(`Build "${data.name}" saved to your account!`, 'success');
+						sessionStorage.setItem('current_build', this.activeSavedBuildId)
 					}
 					if (this.currentBuild && typeof this.currentBuild.announce === 'function') {
 						this.currentBuild.announce(`Build ${data.name} saved to account.`);
@@ -391,7 +392,7 @@ export class TGB_AccountBuildManager {
 				if (!buildData || !buildData.baseProductId) {
 					throw new Error('Invalid saved build data.');
 				}
-
+				this.currentBuild.handleResetBuild();
 				// Restore configuration into canvas
 				const restoreRes = await this.persistence.restoreBuild(
 					this.catalogClient,
@@ -565,6 +566,7 @@ export class TGB_AccountBuildManager {
 						if (!ok) return;
 					}
 					this.closeSavedBuildsModal();
+					sessionStorage.setItem('current_build', b.id);
 					await this.loadSavedBuildById(b.id);
 				});
 
