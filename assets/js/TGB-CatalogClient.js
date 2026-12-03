@@ -74,7 +74,7 @@ export class TGB_CatalogClient {
     async getCategories(baseGunId = 0, installedRails = [], signal = null) {
         const endpoint = new URL("categories", this.baseUrl);
         if (baseGunId && Number(baseGunId) > 0) {
-            endpoint.searchParams.set("product_id", Number(baseGunId));
+            endpoint.searchParams.set("base_gun_id", Number(baseGunId));
         }
         if (Array.isArray(installedRails) && installedRails.length > 0) {
             const normRails = installedRails

@@ -357,82 +357,97 @@ import { TGB_ExportManager } from "./gun-builder-export.js";
     // };
 
     async function initMyAccountGuestSync() {
+        if (typeof window === "undefined" || window.__tgbGuestTransferInProgress || window.__tgbGuestTransferDone) return;
+
         try {
-            if (typeof window === "undefined" || !("sessionStorage" in window) || !window.sessionStorage) return;
-            if (window.__tgbGuestTransferInProgress || window.__tgbGuestTransferDone) return;
+            if (!("sessionStorage" in window) || !window.sessionStorage) return;
 
-            const raw = window.sessionStorage.getItem("tgb_guest_builds_v2");
-            if (!raw) return;
+            const feedback = document.getElementById("tgb-account-feedback");
+            const userId = window.taktikGunBuilder?.currentUserId || "";
+            const feedbackKey = "tgb_guest_import_feedback_" + userId;
+            const showFeedback = (message, type) => {
+                feedback.textContent = message;
+                feedback.className = "tgb-account-feedback tgb-account-feedback--" + type;
+                feedback.style.display = "block";
+            };
+            if (feedback) {
+                const previous = window.sessionStorage.getItem(feedbackKey);
+                if (previous) {
+                    window.sessionStorage.removeItem(feedbackKey);
+                    const notice = JSON.parse(previous);
+                    if (typeof notice?.message === "string") {
+                        showFeedback(notice.message, notice.type === "info" ? "info" : "success");
+                        window.__tgbGuestTransferDone = true;
+                        return;
+                    }
+                }
+            }
 
-            const guestMgr = new TGB_GuestBuildManager();
-            guestMgr.init();
-            const builds = guestMgr.exportForAccountSync();
-            const eligible = builds.filter(b => b && b.baseProductId && Number(b.baseProductId) > 0);
-            if (eligible.length === 0) return;
+            if (!window.sessionStorage.getItem("tgb_guest_builds_v2")) return;
 
             window.__tgbGuestTransferInProgress = true;
-
-            const accountMgr = new TGB_AccountBuildManager({
-                guestBuildManager: guestMgr,
-            });
+            const guestMgr = new TGB_GuestBuildManager();
+            guestMgr.init();
+            const accountMgr = new TGB_AccountBuildManager({ guestBuildManager: guestMgr });
             const result = await accountMgr.performGuestTransfer();
 
-            window.__tgbGuestTransferInProgress = false;
             window.__tgbGuestTransferDone = true;
+            if (!result?.message) return;
 
-            const wrap = document.getElementById("tgb-my-account-wrap");
-            if (wrap && result && result.importedCount > 0) {
-                const feedback = document.getElementById("tgb-account-feedback");
-                if (feedback) {
-                    feedback.textContent = `${result.importedCount} guest build(s) transferred to your account. Updating...`;
-                    feedback.className = "tgb-account-feedback tgb-account-feedback--success";
-                    feedback.style.display = "block";
-                }
-                setTimeout(() => {
+            let type = "success";
+            if (result.failedCount && !result.importedCount && !result.skippedCount) {
+                type = "error";
+            } else if (result.failedCount || result.skippedCount) {
+                type = "info";
+            }
+
+            if (feedback) {
+                showFeedback(result.message, type);
+                if (result.importedCount > 0) {
+                    // Refresh the server-rendered cards and restore the full result after reload.
+                    window.sessionStorage.setItem(feedbackKey, JSON.stringify({ message: result.message, type }));
                     window.location.reload();
-                }, 400);
+                }
                 return;
             }
 
-            // If on standard My Account dashboard (outside gun-builder-builds endpoint)
-            if (result && result.importedCount > 0) {
-                const accountContent =
-                    document.querySelector(".woocommerce-MyAccount-content") || document.querySelector(".woocommerce");
-                if (accountContent) {
-                    const config =
-                        typeof window !== "undefined" && window.taktikGunBuilder ? window.taktikGunBuilder : {};
-                    const buildsUrl = config.myAccountSavedBuildsUrl || "/my-account/gun-builder-builds/";
-                    let noticeHtml =
-                        `<div class="woocommerce-message tgb-account-transfer-banner" role="alert" style="margin-bottom: 24px; padding: 14px 20px; background: #1a221a; border-left: 4px solid #4CAF50; color: #e0e0e0; border-radius: 4px;">` +
-                        `<strong>${result.importedCount} guest gun build(s)</strong> were automatically saved to your account. ` +
-                        `<a href="${buildsUrl}" class="button wc-forward" style="margin-left: 12px; display: inline-block; padding: 6px 14px; background: #c5a059; color: #111; font-weight: 600; text-decoration: none; border-radius: 3px;">View My Gun Builds &rarr;</a>`;
-                    if (result.skippedCount > 0) {
-                        noticeHtml += `<div style="margin-top: 6px; font-size: 0.9em; color: #ffb74d;">Note: ${result.skippedCount} build(s) could not be imported because your account reached the 10-build limit. They remain in your session.</div>`;
-                    }
-                    noticeHtml += `</div>`;
-                    accountContent.insertAdjacentHTML("afterbegin", noticeHtml);
-                }
-            } else if (result && result.skippedCount > 0) {
-                const accountContent =
-                    document.querySelector(".woocommerce-MyAccount-content") || document.querySelector(".woocommerce");
-                if (accountContent) {
-                    const config =
-                        typeof window !== "undefined" && window.taktikGunBuilder ? window.taktikGunBuilder : {};
-                    const buildsUrl = config.myAccountSavedBuildsUrl || "/my-account/gun-builder-builds/";
-                    const noticeHtml =
-                        `<div class="woocommerce-info tgb-account-transfer-banner" role="alert" style="margin-bottom: 24px; padding: 14px 20px; background: #262115; border-left: 4px solid #ff9800; color: #e0e0e0; border-radius: 4px;">` +
-                        `Your guest gun build(s) could not be imported because your account has reached the 10-build limit. Delete an existing build in <a href="${buildsUrl}" style="color: #ffb74d; text-decoration: underline;">My Gun Builds</a> to import them.</div>`;
-                    accountContent.insertAdjacentHTML("afterbegin", noticeHtml);
-                }
+            const accountContent =
+                document.querySelector(".woocommerce-MyAccount-content") || document.querySelector(".woocommerce");
+            if (accountContent) {
+                const notice = document.createElement("div");
+                const noticeClass = type === "success" ? "woocommerce-message" :
+                    type === "error" ? "woocommerce-error" : "woocommerce-info";
+                notice.className = noticeClass + " tgb-account-transfer-banner";
+                notice.setAttribute("role", "status");
+                notice.textContent = result.message;
+
+                const accountUrl = window.taktikGunBuilder?.myAccountSavedBuildsUrl || "/my-account/gun-builder-builds/";
+                const link = document.createElement("a");
+                link.href = accountUrl;
+                link.className = "button wc-forward";
+                link.textContent = "View My Gun Builds";
+                notice.appendChild(document.createTextNode(" "));
+                notice.appendChild(link);
+                accountContent.prepend(notice);
             }
         } catch (e) {
-            window.__tgbGuestTransferInProgress = false;
             console.warn("[TGB Account Sync] Transfer caught error:", e);
+        } finally {
+            window.__tgbGuestTransferInProgress = false;
         }
     }
 
     if (typeof window !== "undefined") {
         window.TGB_initMyAccountGuestSync = initMyAccountGuestSync;
+    }
+
+    function clearBuilderParameter(key) {
+        try {
+            const url = new URL(window.location.href);
+            if (!url.searchParams.has(key)) return;
+            url.searchParams.delete(key);
+            window.history.replaceState(window.history.state, "", url);
+        } catch (e) {}
     }
 
     /**
@@ -486,7 +501,7 @@ import { TGB_ExportManager } from "./gun-builder-export.js";
 
         const buildState = new TGB_BuildState();
         const renderer = new TGB_Renderer(root, buildState);
-        renderer.init();
+        const initialRender = renderer.init();
 
         const interactions = new TGB_Interactions(renderer, buildState);
         interactions.init();
@@ -495,6 +510,8 @@ import { TGB_ExportManager } from "./gun-builder-export.js";
         const persistence = new TGB_Persistence("tgb_current_build_state");
         const catalogClient = new TGB_CatalogClient();
         const productSelection = new TGB_ProductSelection(root, catalogClient, buildState, renderer, productRegistry);
+        // The renderer sets the selected base after its image has loaded.
+        await initialRender;
         await productSelection.init();
 
         const currentBuild = new TGB_CurrentBuild(root, buildState, productRegistry, currencyConfig, weightConfig);
@@ -600,10 +617,11 @@ import { TGB_ExportManager } from "./gun-builder-export.js";
         const shareToken = hasShareDeepLink ? urlParams.get("tgb_share").trim() : "";
 
         const hasSavedBuildDeepLink = urlParams.has("saved_build_id") && urlParams.get("saved_build_id").trim() !== "";
-        const savedBuildId = hasSavedBuildDeepLink ? parseInt(urlParams.get("saved_build_id"), 10) : 0;
+        const savedBuildParam = urlParams.get("saved_build_id");
+        const savedBuildId = /^[0-9]+$/.test(savedBuildParam || "") ? Number(savedBuildParam) : 0;
 
         const hasDeepLink = urlParams.has("product_id") && urlParams.get("product_id").trim() !== "";
-        const deepLinkId = hasDeepLink ? parseInt(urlParams.get("product_id"), 10) : 0;
+        const deepLinkId = initialPayload?.status === "ready" ? initialPayload.product?.id : 0;
 
         if (hasShareDeepLink && shareToken !== "") {
             // Shared read-only build takes top precedence for visitors opening a share link
@@ -612,13 +630,12 @@ import { TGB_ExportManager } from "./gun-builder-export.js";
             } catch (err) {
                 console.warn("[TGB ShareManager] Share link load failed safely:", err);
             }
-        } else if (hasSavedBuildDeepLink && savedBuildId > 0 && accountBuildManager.isLoggedIn) {
+        } else if (hasSavedBuildDeepLink && Number.isSafeInteger(savedBuildId) && savedBuildId > 0 && accountBuildManager.isLoggedIn) {
             // Account saved build takes top precedence for logged-in users
             try {
-                await accountBuildManager.loadSavedBuildById(savedBuildId);
-                try {
-                    window.history.replaceState({}, document.title, window.location.pathname);
-                } catch (e) {}
+                if (await accountBuildManager.loadSavedBuildById(savedBuildId)) {
+                    clearBuilderParameter("saved_build_id");
+                }
             } catch (err) {
                 console.warn("[TGB AccountBuildManager] Deep link load failed safely:", err);
             }
@@ -632,9 +649,7 @@ import { TGB_ExportManager } from "./gun-builder-export.js";
                     active.parts = [];
                     guestBuildManager.saveWorkspace();
                 }
-                try {
-                    window.history.replaceState({}, document.title, window.location.pathname);
-                } catch (e) {}
+                clearBuilderParameter("product_id");
             }
         } else if (!hasDeepLink) {
             // Normal builder page load: restore active draft from session workspace
@@ -684,11 +699,7 @@ import { TGB_ExportManager } from "./gun-builder-export.js";
                     case "rail_removed":
                     case "drag_ended":
                         guestBuildManager.updateActiveBuildFromState(buildState);
-                        try {
-                            if (window.location.search.includes("product_id")) {
-                                window.history.replaceState({}, document.title, window.location.pathname);
-                            }
-                        } catch (e) {}
+                        clearBuilderParameter("product_id");
                         break;
                     case "part_moved":
                     case "rail_moved":

@@ -248,6 +248,15 @@ class TGB_Catalog_API {
 						'description'       => __( 'Parts to evaluate against resulting capability pool.', 'part-selector' ),
 						'type'              => 'array',
 						'required'          => false,
+						'sanitize_callback' => array( __CLASS__, 'sanitize_build_parts' ),
+						'validate_callback' => array( __CLASS__, 'validate_build_parts' ),
+					),
+					'installed_parts' => array(
+						'description'       => __( 'Alias for parts to evaluate against resulting capability pool.', 'part-selector' ),
+						'type'              => 'array',
+						'required'          => false,
+						'sanitize_callback' => array( __CLASS__, 'sanitize_build_parts' ),
+						'validate_callback' => array( __CLASS__, 'validate_build_parts' ),
 					),
 				),
 			)
@@ -373,8 +382,19 @@ class TGB_Catalog_API {
 	 * @return bool|WP_Error
 	 */
 	public static function validate_base_gun_id( $param, $request, $key ) {
+		$config_id = self::resolve_base_config_id( $param );
+		return is_wp_error( $config_id ) ? $config_id : true;
+	}
+
+	/**
+	 * Resolves compatibility configuration only after validating the selected product.
+	 *
+	 * @param mixed $param Selected product ID, or empty for unfiltered browsing.
+	 * @return int|WP_Error Base configuration ID, zero for no selection, or a validation error.
+	 */
+	private static function resolve_base_config_id( $param ) {
 		if ( empty( $param ) ) {
-			return true;
+			return 0;
 		}
 
 		if ( ! is_numeric( $param ) || (int) $param <= 0 ) {
@@ -386,16 +406,23 @@ class TGB_Catalog_API {
 		}
 
 		$product_id = absint( $param );
-		$product    = wc_get_product( $product_id );
-		if ( ! $product ) {
+		$product    = TGB_Rail_Compatibility::get_public_product( $product_id );
+		$config_id  = $product ? TGB_Rail_Compatibility::get_config_product_id( $product ) : 0;
+		$is_valid   = (
+			null !== $product
+			&& TGB_Product_Config::get_role( $config_id ) === TGB_Product_Config::ROLE_BASE_GUN
+			&& TGB_Product_Data::is_catalog_eligible( $config_id )
+		);
+
+		if ( ! $is_valid ) {
 			return new WP_Error(
 				'tgb_base_gun_not_found',
-				__( 'The requested Base Gun product does not exist.', 'part-selector' ),
+				__( 'The requested Base Gun product is not available.', 'part-selector' ),
 				array( 'status' => 404 )
 			);
 		}
 
-		return true;
+		return $config_id;
 	}
 
 	/**
@@ -471,8 +498,15 @@ class TGB_Catalog_API {
 		}
 
 		if ( is_string( $param ) ) {
+			if ( strlen( $param ) > 32768 ) {
+				return new WP_Error(
+					'tgb_invalid_installed_rails',
+					__( 'Installed rails parameter exceeds maximum allowed size.', 'part-selector' ),
+					array( 'status' => 400 )
+				);
+			}
 			$decoded = json_decode( $param, true );
-			if ( ! is_array( $decoded ) ) {
+			if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded ) ) {
 				return new WP_Error(
 					'tgb_invalid_installed_rails',
 					__( 'Installed rails parameter must be an array or valid JSON array.', 'part-selector' ),
@@ -490,8 +524,17 @@ class TGB_Catalog_API {
 			);
 		}
 
+		// Require sequential list (reject associative objects submitted as installed_rails).
+		if ( ! empty( $param ) && array_keys( $param ) !== range( 0, count( $param ) - 1 ) ) {
+			return new WP_Error(
+				'tgb_invalid_installed_rails',
+				__( 'Installed rails parameter must be a list of rail objects.', 'part-selector' ),
+				array( 'status' => 400 )
+			);
+		}
+
 		// Security/resource bounds: maximum 10 rail instances per build.
-		if ( count( $param ) > 10 ) {
+		if ( count( $param ) > TGB_Rail_Compatibility::MAX_RAILS_PER_BUILD ) {
 			return new WP_Error(
 				'tgb_too_many_rails',
 				__( 'Cannot install more than 10 rails in a build.', 'part-selector' ),
@@ -509,12 +552,36 @@ class TGB_Catalog_API {
 				);
 			}
 
-			$instance_id = '';
-			if ( isset( $rail['instance_id'] ) && is_string( $rail['instance_id'] ) ) {
-				$instance_id = sanitize_key( $rail['instance_id'] );
-			} elseif ( isset( $rail['instanceId'] ) && is_string( $rail['instanceId'] ) ) {
-				$instance_id = sanitize_key( $rail['instanceId'] );
+			$raw_instance_id = '';
+			if ( array_key_exists( 'instance_id', $rail ) ) {
+				if ( ! is_string( $rail['instance_id'] ) ) {
+					return new WP_Error(
+						'tgb_invalid_instance_id',
+						__( 'Rail instance_id must be a string.', 'part-selector' ),
+						array( 'status' => 400 )
+					);
+				}
+				$raw_instance_id = $rail['instance_id'];
+			} elseif ( array_key_exists( 'instanceId', $rail ) ) {
+				if ( ! is_string( $rail['instanceId'] ) ) {
+					return new WP_Error(
+						'tgb_invalid_instance_id',
+						__( 'Rail instanceId must be a string.', 'part-selector' ),
+						array( 'status' => 400 )
+					);
+				}
+				$raw_instance_id = $rail['instanceId'];
 			}
+
+			if ( strlen( $raw_instance_id ) > 64 ) {
+				return new WP_Error(
+					'tgb_invalid_instance_id',
+					__( 'Rail instance_id cannot exceed 64 characters.', 'part-selector' ),
+					array( 'status' => 400 )
+				);
+			}
+
+			$instance_id = sanitize_key( $raw_instance_id );
 
 			$product_id = 0;
 			if ( isset( $rail['product_id'] ) ) {
@@ -591,13 +658,29 @@ class TGB_Catalog_API {
 
 		$sanitized = array();
 		foreach ( $param as $entry ) {
+			if ( count( $sanitized ) >= TGB_Rail_Compatibility::MAX_RAILS_PER_BUILD ) {
+				break;
+			}
 			if ( ! is_array( $entry ) ) {
 				continue;
 			}
-			$instance_id = isset( $entry['instance_id'] ) ? substr( sanitize_key( (string) $entry['instance_id'] ), 0, 64 ) : '';
-			$product_id  = isset( $entry['product_id'] ) ? absint( $entry['product_id'] ) : 0;
-			$raw_pos     = isset( $entry['position'] ) && null !== $entry['position'] ? sanitize_key( (string) $entry['position'] ) : '';
-			$position    = in_array( $raw_pos, array( 'top', 'bottom' ), true ) ? $raw_pos : '';
+			$raw_instance = '';
+			if ( isset( $entry['instance_id'] ) && is_scalar( $entry['instance_id'] ) ) {
+				$raw_instance = (string) $entry['instance_id'];
+			} elseif ( isset( $entry['instanceId'] ) && is_scalar( $entry['instanceId'] ) ) {
+				$raw_instance = (string) $entry['instanceId'];
+			}
+			$instance_id = substr( sanitize_key( $raw_instance ), 0, 64 );
+
+			$product_id = 0;
+			if ( isset( $entry['product_id'] ) ) {
+				$product_id = absint( $entry['product_id'] );
+			} elseif ( isset( $entry['productId'] ) ) {
+				$product_id = absint( $entry['productId'] );
+			}
+
+			$raw_pos  = isset( $entry['position'] ) && is_scalar( $entry['position'] ) ? sanitize_key( (string) $entry['position'] ) : '';
+			$position = in_array( $raw_pos, array( 'top', 'bottom' ), true ) ? $raw_pos : '';
 
 			if ( '' !== $instance_id && $product_id > 0 && '' !== $position ) {
 				$sanitized[] = array(
@@ -605,6 +688,168 @@ class TGB_Catalog_API {
 					'product_id'  => $product_id,
 					'position'    => $position,
 				);
+			}
+		}
+
+		return $sanitized;
+	}
+
+	/**
+	 * Validates parts / installed_parts parameter structure and bounds for /validate-build.
+	 *
+	 * Accepts an array (or valid JSON array string) of positive integer product IDs
+	 * or part objects containing product_id / productId, bounded to MAX_PARTS_PER_BUILD.
+	 *
+	 * @param mixed           $param   Parameter value.
+	 * @param WP_REST_Request $request Request object.
+	 * @param string          $key     Parameter key.
+	 * @return bool|WP_Error
+	 */
+	public static function validate_build_parts( $param, $request = null, $key = '' ) {
+		if ( null === $param || '' === $param || ( is_array( $param ) && empty( $param ) ) ) {
+			return true;
+		}
+
+		if ( is_string( $param ) ) {
+			if ( strlen( $param ) > 32768 ) {
+				return new WP_Error(
+					'tgb_invalid_parts',
+					__( 'Parts parameter exceeds maximum allowed size.', 'part-selector' ),
+					array( 'status' => 400 )
+				);
+			}
+			$decoded = json_decode( $param, true );
+			if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded ) ) {
+				return new WP_Error(
+					'tgb_invalid_parts',
+					__( 'Parts parameter must be an array or valid JSON array.', 'part-selector' ),
+					array( 'status' => 400 )
+				);
+			}
+			$param = $decoded;
+		}
+
+		if ( ! is_array( $param ) ) {
+			return new WP_Error(
+				'tgb_invalid_parts',
+				__( 'Parts parameter must be an array.', 'part-selector' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		// Require sequential list (reject associative objects submitted as parts).
+		if ( ! empty( $param ) && array_keys( $param ) !== range( 0, count( $param ) - 1 ) ) {
+			return new WP_Error(
+				'tgb_invalid_parts',
+				__( 'Parts parameter must be a list of part IDs or part objects.', 'part-selector' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		if ( count( $param ) > TGB_Rail_Compatibility::MAX_PARTS_PER_BUILD ) {
+			return new WP_Error(
+				'tgb_too_many_parts',
+				__( 'Cannot validate more than 30 parts in a build.', 'part-selector' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		foreach ( $param as $entry ) {
+			if ( is_array( $entry ) ) {
+				$raw_pid = null;
+				if ( isset( $entry['product_id'] ) ) {
+					$raw_pid = $entry['product_id'];
+				} elseif ( isset( $entry['productId'] ) ) {
+					$raw_pid = $entry['productId'];
+				}
+
+				if ( null === $raw_pid || ! is_numeric( $raw_pid ) || (int) $raw_pid <= 0 ) {
+					return new WP_Error(
+						'tgb_invalid_part_entry',
+						__( 'Each part entry must include a valid positive product_id.', 'part-selector' ),
+						array( 'status' => 400 )
+					);
+				}
+
+				if ( isset( $entry['instance_id'] ) && ( ! is_string( $entry['instance_id'] ) || strlen( $entry['instance_id'] ) > 64 ) ) {
+					return new WP_Error(
+						'tgb_invalid_part_entry',
+						__( 'Part instance_id must be a string up to 64 characters.', 'part-selector' ),
+						array( 'status' => 400 )
+					);
+				}
+				if ( isset( $entry['instanceId'] ) && ( ! is_string( $entry['instanceId'] ) || strlen( $entry['instanceId'] ) > 64 ) ) {
+					return new WP_Error(
+						'tgb_invalid_part_entry',
+						__( 'Part instanceId must be a string up to 64 characters.', 'part-selector' ),
+						array( 'status' => 400 )
+					);
+				}
+			} elseif ( is_numeric( $entry ) ) {
+				if ( (int) $entry <= 0 ) {
+					return new WP_Error(
+						'tgb_invalid_part_entry',
+						__( 'Each part ID must be a positive integer.', 'part-selector' ),
+						array( 'status' => 400 )
+					);
+				}
+			} else {
+				return new WP_Error(
+					'tgb_invalid_part_entry',
+					__( 'Each part entry must be a positive product ID or part object.', 'part-selector' ),
+					array( 'status' => 400 )
+				);
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Sanitizes parts / installed_parts parameter into a bounded list of part entries.
+	 *
+	 * @param mixed $param Raw parameter value.
+	 * @return array Sanitized array of part product entries.
+	 */
+	public static function sanitize_build_parts( $param ) {
+		if ( null === $param || '' === $param || ( is_array( $param ) && empty( $param ) ) ) {
+			return array();
+		}
+
+		if ( is_string( $param ) ) {
+			$decoded = json_decode( $param, true );
+			if ( JSON_ERROR_NONE === json_last_error() && is_array( $decoded ) ) {
+				$param = $decoded;
+			} else {
+				return array();
+			}
+		}
+
+		if ( ! is_array( $param ) ) {
+			return array();
+		}
+
+		$sanitized = array();
+		foreach ( $param as $entry ) {
+			if ( count( $sanitized ) >= TGB_Rail_Compatibility::MAX_PARTS_PER_BUILD ) {
+				break;
+			}
+
+			if ( is_array( $entry ) ) {
+				$pid = 0;
+				if ( isset( $entry['product_id'] ) ) {
+					$pid = absint( $entry['product_id'] );
+				} elseif ( isset( $entry['productId'] ) ) {
+					$pid = absint( $entry['productId'] );
+				}
+				if ( $pid > 0 ) {
+					$sanitized[] = array( 'product_id' => $pid );
+				}
+			} elseif ( is_numeric( $entry ) ) {
+				$pid = absint( $entry );
+				if ( $pid > 0 ) {
+					$sanitized[] = $pid;
+				}
 			}
 		}
 
@@ -715,10 +960,14 @@ class TGB_Catalog_API {
 	 * Retrieves hierarchical WooCommerce product categories with compatible Parts.
 	 *
 	 * @param WP_REST_Request $request Request object.
-	 * @return WP_REST_Response
+	 * @return WP_REST_Response|WP_Error
 	 */
 	public static function get_categories( $request ) {
-		$base_gun_id     = $request->get_param( 'base_gun_id' ) ? absint( $request->get_param( 'base_gun_id' ) ) : 0;
+		$base_config_id = self::resolve_base_config_id( $request->get_param( 'base_gun_id' ) );
+		if ( is_wp_error( $base_config_id ) ) {
+			return $base_config_id;
+		}
+
 		$installed_rails = $request->get_param( 'installed_rails' );
 
 		if ( ! empty( $installed_rails ) ) {
@@ -731,7 +980,7 @@ class TGB_Catalog_API {
 			$installed_rails = array();
 		}
 
-		$categories = TGB_Product_Data::get_compatible_categories( $base_gun_id, $installed_rails );
+		$categories = TGB_Product_Data::get_compatible_categories( $base_config_id, $installed_rails );
 
 		return rest_ensure_response( $categories );
 	}
@@ -748,9 +997,13 @@ class TGB_Catalog_API {
 	 * @return WP_REST_Response|WP_Error
 	 */
 	public static function get_parts( $request ) {
+		$base_config_id = self::resolve_base_config_id( $request->get_param( 'base_gun_id' ) );
+		if ( is_wp_error( $base_config_id ) ) {
+			return $base_config_id;
+		}
+
 		$category_id     = $request->get_param( 'category_id' ) ? absint( $request->get_param( 'category_id' ) ) : 0;
 		$type_id         = $request->get_param( 'type_id' ) ? absint( $request->get_param( 'type_id' ) ) : 0;
-		$base_gun_id     = $request->get_param( 'base_gun_id' ) ? absint( $request->get_param( 'base_gun_id' ) ) : 0;
 		$limit           = $request->get_param( 'limit' ) ? absint( $request->get_param( 'limit' ) ) : 20;
 		$cursor          = $request->get_param( 'cursor' ) ? sanitize_text_field( $request->get_param( 'cursor' ) ) : null;
 		$installed_rails = $request->get_param( 'installed_rails' );
@@ -776,12 +1029,12 @@ class TGB_Catalog_API {
 		$query_args = array(
 			'limit'           => $limit,
 			'cursor'          => $cursor,
-			'base_gun_id'     => $base_gun_id,
+			'base_gun_id'     => $base_config_id,
 			'installed_rails' => $installed_rails,
 		);
 
 		if ( $category_id > 0 ) {
-			if ( $base_gun_id > 0 && ! TGB_Product_Config::is_category_allowed_for_gun( $base_gun_id, $category_id ) ) {
+			if ( $base_config_id > 0 && ! TGB_Product_Config::is_category_allowed_for_gun( $base_config_id, $category_id ) ) {
 				return new WP_Error(
 					'tgb_category_disallowed',
 					__( 'Category is not permitted under Base Gun policy.', 'part-selector' ),
@@ -797,7 +1050,7 @@ class TGB_Catalog_API {
 					array( 'status' => 400 )
 				);
 			}
-			if ( $base_gun_id > 0 && ! TGB_Product_Config::is_category_allowed_for_gun( $base_gun_id, $type_id ) ) {
+			if ( $base_config_id > 0 && ! TGB_Product_Config::is_category_allowed_for_gun( $base_config_id, $type_id ) ) {
 				return new WP_Error(
 					'tgb_category_disallowed',
 					__( 'Part Type is not permitted under Base Gun policy.', 'part-selector' ),
@@ -833,11 +1086,26 @@ class TGB_Catalog_API {
 	 * @return WP_REST_Response|WP_Error
 	 */
 	public static function validate_build( WP_REST_Request $request ) {
+		// Enforce reasonable request body size limit (64 KB) for public build validation.
+		$raw_body = (string) $request->get_body();
+		if ( strlen( $raw_body ) > 65536 ) {
+			return new WP_Error(
+				'tgb_payload_too_large',
+				__( 'Build validation payload exceeds maximum allowed size.', 'part-selector' ),
+				array( 'status' => 400 )
+			);
+		}
+
 		$base_gun_id     = absint( $request->get_param( 'base_gun_id' ) );
 		$installed_rails = $request->get_param( 'installed_rails' );
-		$parts           = $request->get_param( 'parts' );
-		if ( empty( $parts ) ) {
-			$parts = $request->get_param( 'installed_parts' );
+		$raw_parts       = $request->get_param( 'parts' );
+		$parts_key       = 'parts';
+		if ( null === $raw_parts || '' === $raw_parts || ( is_array( $raw_parts ) && empty( $raw_parts ) ) ) {
+			$alt_parts = $request->get_param( 'installed_parts' );
+			if ( null !== $alt_parts && '' !== $alt_parts ) {
+				$raw_parts = $alt_parts;
+				$parts_key = 'installed_parts';
+			}
 		}
 
 		if ( $base_gun_id <= 0 ) {
@@ -846,6 +1114,11 @@ class TGB_Catalog_API {
 				__( 'Valid Base Gun ID is required.', 'part-selector' ),
 				array( 'status' => 400 )
 			);
+		}
+
+		$base_val = self::validate_base_gun_id( $base_gun_id, $request, 'base_gun_id' );
+		if ( is_wp_error( $base_val ) ) {
+			return $base_val;
 		}
 
 		if ( ! empty( $installed_rails ) ) {
@@ -858,13 +1131,14 @@ class TGB_Catalog_API {
 			$installed_rails = array();
 		}
 
-		if ( empty( $parts ) ) {
-			$parts = array();
-		} elseif ( is_string( $parts ) ) {
-			$decoded_parts = json_decode( $parts, true );
-			if ( is_array( $decoded_parts ) ) {
-				$parts = $decoded_parts;
+		if ( null !== $raw_parts && '' !== $raw_parts ) {
+			$parts_val = self::validate_build_parts( $raw_parts, $request, $parts_key );
+			if ( is_wp_error( $parts_val ) ) {
+				return $parts_val;
 			}
+			$parts = self::sanitize_build_parts( $raw_parts );
+		} else {
+			$parts = array();
 		}
 
 		$result = TGB_Rail_Compatibility::validate_proposed_build( $base_gun_id, $installed_rails, $parts );
@@ -878,17 +1152,21 @@ class TGB_Catalog_API {
 	 * Returns read-only eligible Rail products with normalized public product data.
 	 *
 	 * @param WP_REST_Request $request REST request object.
-	 * @return WP_REST_Response
+	 * @return WP_REST_Response|WP_Error
 	 */
 	public static function get_rails( WP_REST_Request $request ) {
-		$base_gun_id = (int) $request->get_param( 'base_gun_id' );
-		$limit       = (int) $request->get_param( 'limit' );
+		$base_config_id = self::resolve_base_config_id( $request->get_param( 'base_gun_id' ) );
+		if ( is_wp_error( $base_config_id ) ) {
+			return $base_config_id;
+		}
+
+		$limit = (int) $request->get_param( 'limit' );
 		if ( $limit <= 0 ) {
 			$limit = 20;
 		}
 
 		$result = TGB_Rail_Compatibility::get_eligible_rails(
-			$base_gun_id,
+			$base_config_id,
 			array( 'limit' => $limit )
 		);
 

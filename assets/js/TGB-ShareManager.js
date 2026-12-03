@@ -379,7 +379,9 @@
 
 			// Clean URL parameter ?tgb_share
 			try {
-				window.history.replaceState({}, document.title, window.location.pathname);
+				const url = new URL(window.location.href);
+				url.searchParams.delete('tgb_share');
+				window.history.replaceState(window.history.state, '', url);
 			} catch (e) {}
 
 			if (this.currentBuild) {

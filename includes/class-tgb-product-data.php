@@ -99,12 +99,11 @@ class TGB_Product_Data {
 	/**
 	 * Resolves the canonical builder image for a product.
 	 *
-	 * CRITICAL REQUIREMENT:
-	 * Uses the FIRST valid image from the WooCommerce Product Gallery ($product->get_gallery_image_ids()).
-	 * The WooCommerce featured image ($product->get_image_id()) is NOT automatically the builder image
-	 * and is NEVER used as a fallback.
+	 * Uses a selected variation's own product image when valid, or the first
+	 * builder gallery image. The view-mode variation image getter can inherit
+	 * the parent's featured image, so use the stored variation image ID.
 	 *
-	 * If no valid first Gallery image exists or attachment metadata is invalid, returns null.
+	 * Other products keep the first-gallery-image requirement.
 	 *
 	 * @param WC_Product|int $product WooCommerce product object or product ID.
 	 * @return array|null Normalized builder image structure, or null if unavailable.
@@ -115,24 +114,35 @@ class TGB_Product_Data {
 			return null;
 		}
 
+		if ( $wc_product->is_type( 'variation' ) ) {
+			$image = self::get_builder_attachment_data( $wc_product, absint( $wc_product->get_image_id( 'edit' ) ) );
+			if ( null !== $image ) {
+				return $image;
+			}
+		}
+
 		$gallery_ids = $wc_product->get_gallery_image_ids();
 		if ( empty( $gallery_ids ) || ! is_array( $gallery_ids ) ) {
 			return null;
 		}
 
-		// Retrieve first gallery image attachment ID.
-		$first_attachment_id = absint( reset( $gallery_ids ) );
-		if ( $first_attachment_id <= 0 ) {
-			return null;
-		}
+		return self::get_builder_attachment_data( $wc_product, absint( reset( $gallery_ids ) ) );
+	}
 
-		// Verify attachment exists and is an image.
-		if ( ! wp_attachment_is_image( $first_attachment_id ) ) {
+	/**
+	 * Reads a builder image attachment in the existing rendering format.
+	 *
+	 * @param WC_Product $product Product for the default alt text.
+	 * @param int        $attachment_id WooCommerce image attachment ID.
+	 * @return array|null
+	 */
+	private static function get_builder_attachment_data( WC_Product $product, $attachment_id ) {
+		if ( $attachment_id <= 0 || ! wp_attachment_is_image( $attachment_id ) ) {
 			return null;
 		}
 
 		// Resolve original/full image dimensions and URL.
-		$image_src = wp_get_attachment_image_src( $first_attachment_id, 'full' );
+		$image_src = wp_get_attachment_image_src( $attachment_id, 'full' );
 		if ( ! $image_src || empty( $image_src[0] ) ) {
 			return null;
 		}
@@ -148,13 +158,13 @@ class TGB_Product_Data {
 		$aspect_ratio = round( (float) $width / (float) $height, 4 );
 
 		// Alt text: prefer attachment alt, fallback to product name.
-		$alt = get_post_meta( $first_attachment_id, '_wp_attachment_image_alt', true );
+		$alt = get_post_meta( $attachment_id, '_wp_attachment_image_alt', true );
 		if ( empty( $alt ) ) {
-			$alt = $wc_product->get_name();
+			$alt = $product->get_name();
 		}
 
 		return array(
-			'attachment_id' => $first_attachment_id,
+			'attachment_id' => $attachment_id,
 			'url'           => $url,
 			'width'         => $width,
 			'height'        => $height,

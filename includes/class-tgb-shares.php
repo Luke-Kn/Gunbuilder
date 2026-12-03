@@ -137,7 +137,15 @@ class TGB_Shares {
 	 */
 	public static function get_share_url( $token ) {
 		$builder_page = TGB_Shortcode::get_builder_page_url();
-		return add_query_arg( 'tgb_share', rawurlencode( $token ), $builder_page );
+		return '' !== $builder_page ? add_query_arg( 'tgb_share', rawurlencode( $token ), $builder_page ) : '';
+	}
+
+	private static function builder_page_unavailable_error() {
+		return new WP_Error(
+			'tgb_builder_page_unavailable',
+			__( 'Share links require a published Gun Builder page.', 'part-selector' ),
+			array( 'status' => 503 )
+		);
 	}
 
 	// =========================================================================
@@ -294,6 +302,10 @@ class TGB_Shares {
 				__( 'Invalid share request payload.', 'part-selector' ),
 				array( 'status' => 400 )
 			);
+		}
+
+		if ( '' === TGB_Shortcode::get_builder_page_url() ) {
+			return self::builder_page_unavailable_error();
 		}
 
 		$is_guest            = ( $user_id <= 0 );
@@ -901,6 +913,10 @@ class TGB_Shares {
 				__( 'You do not have permission to replace this share link.', 'part-selector' ),
 				array( 'status' => 403 )
 			);
+		}
+
+		if ( '' === TGB_Shortcode::get_builder_page_url() ) {
+			return self::builder_page_unavailable_error();
 		}
 
 		// 1. Revoke the previous share immediately.

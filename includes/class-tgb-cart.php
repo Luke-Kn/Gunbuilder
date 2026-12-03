@@ -78,6 +78,47 @@ class TGB_Cart {
 	}
 
 	/**
+	 * Counts sold-individually demand by catalog product, across its variations.
+	 *
+	 * @param WC_Product $product Product or variation object.
+	 * @return int|float Quantity currently in cart.
+	 */
+	private static function count_product_in_cart( WC_Product $product ) {
+		$product_id = TGB_Rail_Compatibility::get_config_product_id( $product );
+		$count      = 0;
+		foreach ( WC()->cart->get_cart() as $cart_item ) {
+			if ( absint( $cart_item['product_id'] ?? 0 ) === $product_id ) {
+				$count += $cart_item['quantity'] ?? 0;
+			}
+		}
+
+		return $count;
+	}
+
+	/**
+	 * Runs the same extension validation as WooCommerce's product form before inserting a line.
+	 *
+	 * @param WC_Product $product        Product or variation object.
+	 * @param array      $cart_item_data Custom build line item metadata.
+	 * @return string|false Cart item key on success, false on failure.
+	 */
+	private static function add_product_to_wc_cart( WC_Product $product, array $cart_item_data ) {
+		$product_id   = TGB_Rail_Compatibility::get_config_product_id( $product );
+		$variation_id = $product->is_type( 'variation' ) ? $product->get_id() : 0;
+		$attributes   = $variation_id ? $product->get_variation_attributes() : array();
+
+		$allowed = $variation_id
+			? apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, $variation_id, $attributes )
+			: apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 );
+
+		if ( ! $allowed ) {
+			throw new Exception( __( 'A product in this build did not pass WooCommerce cart validation.', 'part-selector' ), 409 );
+		}
+
+		return WC()->cart->add_to_cart( $product_id, 1, $variation_id, $attributes, $cart_item_data );
+	}
+
+	/**
 	 * AJAX endpoint handler for Add Build to Cart.
 	 */
 	public static function handle_add_build_ajax() {
@@ -145,9 +186,10 @@ class TGB_Cart {
 			);
 		}
 
-		$base_id   = (int) $payload['base_product_id'];
-		$base_prod = wc_get_product( $base_id );
-		if ( ! $base_prod || TGB_Product_Config::get_role( $base_id ) !== TGB_Product_Config::ROLE_BASE_GUN ) {
+		$base_id        = (int) $payload['base_product_id'];
+		$base_prod      = TGB_Rail_Compatibility::get_public_product( $base_id );
+		$base_config_id = $base_prod ? TGB_Rail_Compatibility::get_config_product_id( $base_prod ) : 0;
+		if ( ! $base_prod || $base_prod->is_type( 'variable' ) || TGB_Product_Config::get_role( $base_config_id ) !== TGB_Product_Config::ROLE_BASE_GUN ) {
 			return new WP_Error(
 				'tgb_invalid_base_role',
 				__( 'Base product must have the Base Gun role.', 'part-selector' ),
@@ -174,8 +216,9 @@ class TGB_Cart {
 			$r_pid = absint( $r['product_id'] );
 			$r_pos = isset( $r['position'] ) ? sanitize_key( $r['position'] ) : '';
 
-			$r_prod = wc_get_product( $r_pid );
-			if ( ! $r_prod || ! $r_prod->is_purchasable() || TGB_Product_Config::get_role( $r_pid ) !== TGB_Product_Config::ROLE_RAIL ) {
+			$r_prod      = TGB_Rail_Compatibility::get_public_product( $r_pid );
+			$r_config_id = $r_prod ? TGB_Rail_Compatibility::get_config_product_id( $r_prod ) : 0;
+			if ( ! $r_prod || $r_prod->is_type( 'variable' ) || ! $r_prod->is_purchasable() || TGB_Product_Config::get_role( $r_config_id ) !== TGB_Product_Config::ROLE_RAIL ) {
 				return new WP_Error( 'tgb_invalid_rail_role', __( 'Product is not a valid purchasable rail.', 'part-selector' ), 400 );
 			}
 
@@ -211,92 +254,70 @@ class TGB_Cart {
 			return new WP_Error( 'tgb_invalid_base_id', __( 'Base product not found.', 'part-selector' ) );
 		}
 
-		$requested_quantities = array();
-		$requested_quantities[ $base_product_id ] = ( $requested_quantities[ $base_product_id ] ?? 0 ) + 1;
-
-		foreach ( $rails as $rail_item ) {
-			$r_pid = is_array( $rail_item ) ? ( $rail_item['product_id'] ?? 0 ) : (int) $rail_item;
-			if ( $r_pid > 0 ) {
-				$requested_quantities[ $r_pid ] = ( $requested_quantities[ $r_pid ] ?? 0 ) + 1;
+		$products = array( $base_product );
+		foreach ( array_merge( $rails, $parts ) as $item ) {
+			$product_id = is_array( $item ) ? ( $item['product_id'] ?? 0 ) : (int) $item;
+			$product    = $product_id > 0 ? wc_get_product( $product_id ) : false;
+			if ( $product ) {
+				$products[] = $product;
 			}
 		}
 
-		foreach ( $parts as $part_item ) {
-			$p_pid = is_array( $part_item ) ? ( $part_item['product_id'] ?? 0 ) : (int) $part_item;
-			if ( $p_pid > 0 ) {
-				$requested_quantities[ $p_pid ] = ( $requested_quantities[ $p_pid ] ?? 0 ) + 1;
-			}
-		}
-
-		// Ensure cart exists
 		if ( null === WC()->cart ) {
 			WC()->cart = new WC_Cart();
 		}
 
-		foreach ( $requested_quantities as $product_id => $requested_qty ) {
-			$product = ( $product_id === $base_product_id ) ? $base_product : wc_get_product( $product_id );
-			if ( ! $product ) {
-				continue;
-			}
+		return self::validate_resolved_stock( $products, 'tgb_insufficient_stock' );
+	}
 
-			// If product is sold individually, cannot add more than 1 in total.
-			if ( $product->is_sold_individually() ) {
-				$in_cart = 0;
-				if ( WC()->cart && ! empty( WC()->cart->get_cart() ) ) {
-					foreach ( WC()->cart->get_cart() as $cart_item ) {
-						if ( (int) $cart_item['product_id'] === $product_id ) {
-							$in_cart += (int) $cart_item['quantity'];
-						}
-					}
-				}
-				if ( ( $requested_qty + $in_cart ) > 1 ) {
-					return new WP_Error(
-						'tgb_sold_individually',
-						sprintf(
-							__( '"%s" can only be purchased once.', 'part-selector' ),
-							$product->get_name()
-						),
-						409
-					);
-				}
-			}
+	/**
+	 * Checks each requested line against the cart and the product that owns its stock.
+	 *
+	 * @param WC_Product[] $products          One entry for each requested unit.
+	 * @param string       $out_of_stock_code Error code for an explicitly out-of-stock product.
+	 * @return true|WP_Error
+	 */
+	private static function validate_resolved_stock( array $products, $out_of_stock_code ) {
+		$requested_by_product = array();
+		$requested_by_stock   = array();
+		$unique_products      = array();
 
-			// General in-stock check.
-			if ( ! $product->is_in_stock() && ! $product->backorders_allowed() ) {
+		foreach ( $products as $product ) {
+			$product_id = TGB_Rail_Compatibility::get_config_product_id( $product );
+			$stock_id   = $product->get_stock_managed_by_id();
+
+			$requested_by_product[ $product_id ] = ( $requested_by_product[ $product_id ] ?? 0 ) + 1;
+			$requested_by_stock[ $stock_id ]     = ( $requested_by_stock[ $stock_id ] ?? 0 ) + 1;
+			$unique_products[ $product->get_id() ] = $product;
+		}
+
+		$in_cart_by_stock = WC()->cart->get_cart_item_quantities();
+		foreach ( $unique_products as $product ) {
+			$product_id = TGB_Rail_Compatibility::get_config_product_id( $product );
+			if ( $product->is_sold_individually() && $requested_by_product[ $product_id ] + self::count_product_in_cart( $product ) > 1 ) {
 				return new WP_Error(
-					'tgb_insufficient_stock',
-					sprintf(
-						__( '"%s" is currently out of stock.', 'part-selector' ),
-						$product->get_name()
-					),
+					'tgb_sold_individually',
+					sprintf( __( '"%s" can only be purchased once.', 'part-selector' ), $product->get_name() ),
 					409
 				);
 			}
 
-			// Managing stock check with existing cart aggregation.
-			if ( $product->managing_stock() && ! $product->backorders_allowed() ) {
-				$available_stock = (int) $product->get_stock_quantity();
-				$already_in_cart = 0;
+			if ( ! $product->is_in_stock() ) {
+				return new WP_Error(
+					$out_of_stock_code,
+					sprintf( __( '"%s" is currently out of stock.', 'part-selector' ), $product->get_name() ),
+					409
+				);
+			}
 
-				if ( WC()->cart && ! empty( WC()->cart->get_cart() ) ) {
-					foreach ( WC()->cart->get_cart() as $cart_item ) {
-						if ( (int) $cart_item['product_id'] === $product_id ) {
-							$already_in_cart += (int) $cart_item['quantity'];
-						}
-					}
-				}
-
-				$total_needed = $requested_qty + $already_in_cart;
-				if ( $total_needed > $available_stock ) {
-					return new WP_Error(
-						'tgb_insufficient_stock',
-						sprintf(
-							__( 'Insufficient stock for "%s". Not enough inventory available.', 'part-selector' ),
-							$product->get_name()
-						),
-						409
-					);
-				}
+			$stock_id     = $product->get_stock_managed_by_id();
+			$total_needed = $requested_by_stock[ $stock_id ] + ( $in_cart_by_stock[ $stock_id ] ?? 0 );
+			if ( ! $product->has_enough_stock( $total_needed ) ) {
+				return new WP_Error(
+					'tgb_insufficient_stock',
+					sprintf( __( 'Insufficient stock for "%s". Not enough inventory available.', 'part-selector' ), $product->get_name() ),
+					409
+				);
 			}
 		}
 
@@ -475,17 +496,29 @@ class TGB_Cart {
 		}
 
 		// 3. Server-Side Base Gun Revalidation (Requirement 9 & 39).
-		$base_product = wc_get_product( $base_product_id );
-		if ( ! $base_product || ! ( $base_product instanceof WC_Product ) ) {
+		// Use unified public visibility check (blocks missing, unpublished, password-protected, and variations of non-public parents).
+		$base_product = TGB_Rail_Compatibility::get_public_product( $base_product_id );
+		if ( ! $base_product ) {
 			return new WP_Error(
 				'tgb_base_not_found',
 				__( 'The selected base platform could not be found.', 'part-selector' ),
+				409
+			);
+		}
+
+		// Variable parent products require a concrete variation ID for checkout.
+		if ( $base_product->is_type( 'variable' ) ) {
+			return new WP_Error(
+				'tgb_variation_required',
+				__( 'Please select a specific product option for the base platform.', 'part-selector' ),
 				400
 			);
 		}
 
+		$base_config_id = TGB_Rail_Compatibility::get_config_product_id( $base_product );
+
 		// Enforce catalog eligibility (published, enabled, ready, valid config, gallery image).
-		if ( ! TGB_Product_Data::is_catalog_eligible( $base_product ) ) {
+		if ( ! TGB_Product_Data::is_catalog_eligible( $base_config_id ) ) {
 			return new WP_Error(
 				'tgb_base_ineligible',
 				__( 'The selected base platform is not eligible for the Gun Builder.', 'part-selector' ),
@@ -494,7 +527,7 @@ class TGB_Cart {
 		}
 
 		// Enforce strict Base Gun role.
-		if ( TGB_Product_Config::get_role( $base_product_id ) !== TGB_Product_Config::ROLE_BASE_GUN ) {
+		if ( TGB_Product_Config::get_role( $base_config_id ) !== TGB_Product_Config::ROLE_BASE_GUN ) {
 			return new WP_Error(
 				'tgb_wrong_base_role',
 				__( 'The specified base product is not configured as a base platform.', 'part-selector' ),
@@ -511,12 +544,20 @@ class TGB_Cart {
 			);
 		}
 
-		// 4. Server-Side Rails Revalidation and Capability Pool Generation.
+		// 4. Server-Side Rails Revalidation and Capability Pool Generation (Fail-Closed + Positive Rail Verification).
 		$resolved_rails = array();
-		if ( ! empty( $sanitized_rails ) ) {
-			// Build active capability pool using authoritative service.
-			$pool_result = TGB_Rail_Compatibility::build_active_capability_pool( $base_product_id, $sanitized_rails );
+		$pool_result    = TGB_Rail_Compatibility::build_active_capability_pool( $base_product_id, $sanitized_rails );
 
+		// Fail closed if compatibility service rejects the base platform.
+		if ( empty( $pool_result['valid_base'] ) ) {
+			return new WP_Error(
+				'tgb_base_ineligible',
+				__( 'The selected base platform is not eligible for the Gun Builder.', 'part-selector' ),
+				409
+			);
+		}
+
+		if ( ! empty( $sanitized_rails ) ) {
 			if ( ! empty( $pool_result['invalid_rails'] ) ) {
 				$first_err = $pool_result['invalid_rails'][0];
 				return new WP_Error(
@@ -531,14 +572,66 @@ class TGB_Cart {
 				);
 			}
 
-			foreach ( $sanitized_rails as $rail_entry ) {
-				$rail_pid     = $rail_entry['product_id'];
-				$rail_product = wc_get_product( $rail_pid );
+			// Positive validation: every submitted rail must appear in valid_rails with matching instance_id, product_id, and position.
+			$validated_rail_map = array();
+			if ( ! empty( $pool_result['valid_rails'] ) && is_array( $pool_result['valid_rails'] ) ) {
+				foreach ( $pool_result['valid_rails'] as $vr ) {
+					if ( is_array( $vr ) && ! empty( $vr['instance_id'] ) ) {
+						$validated_rail_map[ (string) $vr['instance_id'] ] = $vr;
+					}
+				}
+			}
 
-				if ( ! $rail_product || ! ( $rail_product instanceof WC_Product ) ) {
+			if ( count( $validated_rail_map ) !== count( $sanitized_rails ) ) {
+				return new WP_Error(
+					'tgb_rail_installation_invalid',
+					__( 'Rail validation could not confirm all submitted rails.', 'part-selector' ),
+					409
+				);
+			}
+
+			foreach ( $sanitized_rails as $rail_entry ) {
+				$rail_inst_id = (string) $rail_entry['instance_id'];
+				$rail_pid     = (int) $rail_entry['product_id'];
+				$rail_pos     = (string) $rail_entry['position'];
+
+				if (
+					! isset( $validated_rail_map[ $rail_inst_id ] )
+					|| (int) ( $validated_rail_map[ $rail_inst_id ]['product_id'] ?? 0 ) !== $rail_pid
+					|| (string) ( $validated_rail_map[ $rail_inst_id ]['position'] ?? '' ) !== $rail_pos
+				) {
+					return new WP_Error(
+						'tgb_rail_installation_invalid',
+						__( 'Rail validation could not confirm all submitted rails.', 'part-selector' ),
+						409
+					);
+				}
+
+				$rail_product = TGB_Rail_Compatibility::get_public_product( $rail_pid );
+				if ( ! $rail_product ) {
 					return new WP_Error(
 						'tgb_rail_not_found',
 						__( 'One of the selected rails could not be found.', 'part-selector' ),
+						409
+					);
+				}
+
+				if ( $rail_product->is_type( 'variable' ) ) {
+					return new WP_Error(
+						'tgb_variation_required',
+						__( 'Please select a specific product option for each rail.', 'part-selector' ),
+						400
+					);
+				}
+
+				$rail_config_id = TGB_Rail_Compatibility::get_config_product_id( $rail_product );
+				if (
+					! TGB_Product_Data::is_catalog_eligible( $rail_config_id )
+					|| TGB_Product_Config::get_role( $rail_config_id ) !== TGB_Product_Config::ROLE_RAIL
+				) {
+					return new WP_Error(
+						'tgb_rail_ineligible',
+						__( 'One of the selected rails is not eligible for the Gun Builder.', 'part-selector' ),
 						409
 					);
 				}
@@ -554,22 +647,19 @@ class TGB_Cart {
 				$resolved_rails[] = array(
 					'product'     => $rail_product,
 					'product_id'  => $rail_pid,
-					'instance_id' => $rail_entry['instance_id'],
-					'position'    => $rail_entry['position'],
+					'instance_id' => $rail_inst_id,
+					'position'    => $rail_pos,
 				);
 			}
-		} else {
-			// Zero rails: capability pool contains built-in base gun mounts only.
-			$pool_result = TGB_Rail_Compatibility::build_active_capability_pool( $base_product_id, array() );
 		}
 
 		// 5. Server-Side Parts Revalidation & Position-Aware Compatibility with Pool.
 		$resolved_parts = array();
 		foreach ( $sanitized_parts as $part_entry ) {
 			$part_pid     = $part_entry['product_id'];
-			$part_product = wc_get_product( $part_pid );
+			$part_product = TGB_Rail_Compatibility::get_public_product( $part_pid );
 
-			if ( ! $part_product || ! ( $part_product instanceof WC_Product ) ) {
+			if ( ! $part_product ) {
 				return new WP_Error(
 					'tgb_part_not_found',
 					__( 'One of the selected components could not be found.', 'part-selector' ),
@@ -577,8 +667,18 @@ class TGB_Cart {
 				);
 			}
 
+			if ( $part_product->is_type( 'variable' ) ) {
+				return new WP_Error(
+					'tgb_variation_required',
+					__( 'Please select a specific product option for each component.', 'part-selector' ),
+					400
+				);
+			}
+
+			$part_config_id = TGB_Rail_Compatibility::get_config_product_id( $part_product );
+
 			// Catalog eligibility.
-			if ( ! TGB_Product_Data::is_catalog_eligible( $part_product ) ) {
+			if ( ! TGB_Product_Data::is_catalog_eligible( $part_config_id ) ) {
 				return new WP_Error(
 					'tgb_part_ineligible',
 					__( 'One of the selected components is no longer eligible for the Gun Builder.', 'part-selector' ),
@@ -587,7 +687,7 @@ class TGB_Cart {
 			}
 
 			// Role must be 'part'.
-			if ( TGB_Product_Config::get_role( $part_pid ) !== TGB_Product_Config::ROLE_PART ) {
+			if ( TGB_Product_Config::get_role( $part_config_id ) !== TGB_Product_Config::ROLE_PART ) {
 				return new WP_Error(
 					'tgb_wrong_part_role',
 					__( 'One of the selected items is not configured as a component part.', 'part-selector' ),
@@ -605,7 +705,7 @@ class TGB_Cart {
 			}
 
 			// Category policy enforcement (Part 2 Feature A).
-			if ( ! TGB_Product_Config::is_part_category_allowed_for_gun( $base_product_id, $part_pid ) ) {
+			if ( ! TGB_Product_Config::is_part_category_allowed_for_gun( $base_config_id, $part_config_id ) ) {
 				return new WP_Error(
 					'tgb_part_category_disallowed',
 					__( 'This build contains a component whose category is not permitted for the selected weapon platform.', 'part-selector' ),
@@ -614,7 +714,7 @@ class TGB_Cart {
 			}
 
 			// Position-Aware Mount Compatibility against Active Capability Pool (Part 3B).
-			$compat_result = TGB_Rail_Compatibility::check_part_compatibility_with_pool( $part_pid, $pool_result, $base_product_id );
+			$compat_result = TGB_Rail_Compatibility::check_part_compatibility_with_pool( $part_config_id, $pool_result );
 			if ( TGB_Rail_Compatibility::STATUS_COMPATIBLE !== $compat_result['status'] ) {
 				return new WP_Error(
 					'tgb_part_incompatible',
@@ -626,86 +726,18 @@ class TGB_Cart {
 			$resolved_parts[] = array(
 				'product'     => $part_product,
 				'product_id'  => $part_pid,
+				'config_id'   => $part_config_id,
 				'instance_id' => $part_entry['instance_id'],
 			);
 		}
 
-		// 6. Stock Revalidation & Aggregate Duplicate Stock (Requirements 17, 18, 19, 48, 49, Part 3B Feature I).
-		$requested_quantities = array();
-		$requested_quantities[ $base_product_id ] = ( $requested_quantities[ $base_product_id ] ?? 0 ) + 1;
-
-		foreach ( $resolved_rails as $rail_item ) {
-			$r_pid = $rail_item['product_id'];
-			$requested_quantities[ $r_pid ] = ( $requested_quantities[ $r_pid ] ?? 0 ) + 1;
-		}
-
-		foreach ( $resolved_parts as $part_item ) {
-			$p_pid = $part_item['product_id'];
-			$requested_quantities[ $p_pid ] = ( $requested_quantities[ $p_pid ] ?? 0 ) + 1;
-		}
-
-		// Check each requested product against managed stock and cart quantities.
-		foreach ( $requested_quantities as $product_id => $requested_qty ) {
-			$product = ( $product_id === $base_product_id ) ? $base_product : wc_get_product( $product_id );
-
-			// If product is sold individually, cannot add more than 1 in total.
-			if ( $product->is_sold_individually() ) {
-				$in_cart = 0;
-				foreach ( WC()->cart->get_cart() as $cart_item ) {
-					if ( (int) $cart_item['product_id'] === $product_id ) {
-						$in_cart += (int) $cart_item['quantity'];
-					}
-				}
-				if ( ( $requested_qty + $in_cart ) > 1 ) {
-					return new WP_Error(
-						'tgb_sold_individually',
-						sprintf(
-							/* translators: %s: product title */
-							__( '"%s" can only be purchased once.', 'part-selector' ),
-							$product->get_name()
-						),
-						409
-					);
-				}
-			}
-
-			// General in-stock check.
-			if ( ! $product->is_in_stock() && ! $product->backorders_allowed() ) {
-				return new WP_Error(
-					'tgb_product_out_of_stock',
-					sprintf(
-						/* translators: %s: product title */
-						__( '"%s" is currently out of stock.', 'part-selector' ),
-						$product->get_name()
-					),
-					409
-				);
-			}
-
-			// Managing stock check with existing cart aggregation.
-			if ( $product->managing_stock() && ! $product->backorders_allowed() ) {
-				$available_stock = (int) $product->get_stock_quantity();
-				$already_in_cart = 0;
-
-				foreach ( WC()->cart->get_cart() as $cart_item ) {
-					if ( (int) $cart_item['product_id'] === $product_id ) {
-						$already_in_cart += (int) $cart_item['quantity'];
-					}
-				}
-
-				$total_needed = $requested_qty + $already_in_cart;
-				if ( $total_needed > $available_stock ) {
-					return new WP_Error(
-						'tgb_insufficient_stock',
-						sprintf(
-							/* translators: %s: product title */
-							__( 'Insufficient stock for "%s". Not enough inventory available.', 'part-selector' ),
-							$product->get_name()
-						),
-						409
-					);
-				}
-			}
+		// 6. Stock Revalidation & Aggregate Duplicate Stock.
+		$stock_result = self::validate_resolved_stock(
+			array_merge( array( $base_product ), array_column( $resolved_rails, 'product' ), array_column( $resolved_parts, 'product' ) ),
+			'tgb_product_out_of_stock'
+		);
+		if ( is_wp_error( $stock_result ) ) {
+			return $stock_result;
 		}
 
 		// 7. Build ID & Human-Friendly Reference Generation (Requirements 20 & 21).
@@ -731,7 +763,7 @@ class TGB_Cart {
 				'_tgb_line_id'         => wp_generate_uuid4(), // Guarantees distinct cart line.
 			);
 
-			$base_cart_key = WC()->cart->add_to_cart( $base_product_id, 1, 0, array(), $base_cart_item_data );
+			$base_cart_key = self::add_product_to_wc_cart( $base_product, $base_cart_item_data );
 			if ( ! $base_cart_key ) {
 				throw new Exception( __( 'Failed to add base platform to WooCommerce cart.', 'part-selector' ) );
 			}
@@ -756,7 +788,7 @@ class TGB_Cart {
 					'_tgb_line_id'            => wp_generate_uuid4(), // Guarantees distinct cart line for multiple rail instances.
 				);
 
-				$rail_cart_key = WC()->cart->add_to_cart( $rail_pid, 1, 0, array(), $rail_cart_item_data );
+				$rail_cart_key = self::add_product_to_wc_cart( $rail_data['product'], $rail_cart_item_data );
 				if ( ! $rail_cart_key ) {
 					throw new Exception( __( 'Failed to add rail to WooCommerce cart.', 'part-selector' ) );
 				}
@@ -765,14 +797,15 @@ class TGB_Cart {
 
 			// Add each Part instance individually.
 			foreach ( $resolved_parts as $part_data ) {
-				$part_pid = $part_data['product_id'];
+				$part_pid       = $part_data['product_id'];
+				$part_config_id = $part_data['config_id'] ?? $part_pid;
 
 				// Testing hook to force mid-insert failure if requested by test fixture.
 				if ( ! apply_filters( 'tgb_test_force_cart_insert_allowed', true, 'part', $part_pid ) ) {
 					throw new Exception( __( 'Simulated insertion failure for Part component.', 'part-selector' ) );
 				}
 
-				$part_type_term = TGB_Part_Types::get_product_part_type( $part_pid );
+				$part_type_term = TGB_Part_Types::get_product_part_type( $part_config_id );
 
 				$part_cart_item_data = array(
 					'_tgb_build_id'        => $build_id,
@@ -791,17 +824,30 @@ class TGB_Cart {
 					$part_cart_item_data['_tgb_client_instance_id'] = $part_data['instance_id'];
 				}
 
-				$part_cart_key = WC()->cart->add_to_cart( $part_pid, 1, 0, array(), $part_cart_item_data );
+				$part_cart_key = self::add_product_to_wc_cart( $part_data['product'], $part_cart_item_data );
 				if ( ! $part_cart_key ) {
 					throw new Exception( __( 'Failed to add component to WooCommerce cart.', 'part-selector' ) );
 				}
 				$added_cart_keys[] = $part_cart_key;
 			}
 
-		} catch ( Exception $e ) {
-			// Rollback ONLY the cart lines created during this request (preserving unrelated pre-existing cart items).
-			foreach ( $added_cart_keys as $key_to_remove ) {
-				WC()->cart->remove_cart_item( $key_to_remove );
+		} catch ( Throwable $error ) {
+			// A WooCommerce hook can fail after insertion but before returning its key.
+			foreach ( WC()->cart->get_cart() as $key => $item ) {
+				if ( ( $item['_tgb_build_id'] ?? '' ) === $build_id ) {
+					$added_cart_keys[] = $key;
+				}
+			}
+			foreach ( array_unique( $added_cart_keys ) as $key ) {
+				WC()->cart->remove_cart_item( $key );
+			}
+
+			if ( 409 === $error->getCode() ) {
+				return new WP_Error(
+					'tgb_cart_validation_failed',
+					__( 'A product in this build did not pass WooCommerce cart validation.', 'part-selector' ),
+					409
+				);
 			}
 
 			return new WP_Error(

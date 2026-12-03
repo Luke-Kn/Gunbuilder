@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 $builds      = isset( $builds ) && is_array( $builds ) ? $builds : array();
-$builder_url = isset( $builder_url ) ? $builder_url : ( class_exists( 'TGB_Shortcode' ) ? TGB_Shortcode::get_builder_page_url() : home_url( '/' ) );
+$builder_url = $builder_url ?? TGB_Shortcode::get_builder_page_url();
 $total_count = isset( $total_count ) ? (int) $total_count : count( $builds );
 $max_builds  = isset( $max_builds ) ? (int) $max_builds : 10;
 $nonce       = wp_create_nonce( 'wp_rest' );
@@ -41,7 +41,7 @@ $user_shares = class_exists( 'TGB_Shares' ) ? TGB_Shares::get_user_shares_map( g
 			<span class="tgb-build-limit-badge <?php echo ( $total_count >= $max_builds ) ? 'tgb-build-limit-badge--max' : ''; ?>">
 				<span class="tgb-build-limit-badge__count"><?php echo esc_html( $total_count ); ?></span> / <?php echo esc_html( $max_builds ); ?> <?php esc_html_e( 'Builds', 'part-selector' ); ?>
 			</span>
-			<a href="<?php echo esc_url( $builder_url ); ?>" class="tgb-btn tgb-btn--primary tgb-btn-launch-builder">
+			<a <?php if ( $builder_url ) : ?>href="<?php echo esc_url( $builder_url ); ?>"<?php else : ?>role="link" aria-disabled="true"<?php endif; ?> class="tgb-btn tgb-btn--primary tgb-btn-launch-builder">
 				<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
 				<span><?php esc_html_e( 'Open Gun Builder', 'part-selector' ); ?></span>
 			</a>
@@ -49,6 +49,10 @@ $user_shares = class_exists( 'TGB_Shares' ) ? TGB_Shares::get_user_shares_map( g
 	</header>
 
 	<div id="tgb-account-feedback" class="tgb-account-feedback" style="display: none;" role="status"></div>
+
+	<?php if ( ! $builder_url ) : ?>
+		<p class="tgb-account-feedback tgb-account-feedback--info"><?php esc_html_e( 'The Gun Builder page is currently unavailable.', 'part-selector' ); ?></p>
+	<?php endif; ?>
 
 	<?php if ( empty( $builds ) ) : ?>
 		<div class="tgb-my-account-empty">
@@ -63,14 +67,14 @@ $user_shares = class_exists( 'TGB_Shares' ) ? TGB_Shares::get_user_shares_map( g
 			<p class="tgb-my-account-empty__desc">
 				<?php esc_html_e( 'Customize your first airsoft platform with genuine accessories, physical scaling, and instant cart bundling.', 'part-selector' ); ?>
 			</p>
-			<a href="<?php echo esc_url( $builder_url ); ?>" class="tgb-btn tgb-btn--primary tgb-btn-start-building">
+			<a <?php if ( $builder_url ) : ?>href="<?php echo esc_url( $builder_url ); ?>"<?php else : ?>role="link" aria-disabled="true"<?php endif; ?> class="tgb-btn tgb-btn--primary tgb-btn-start-building">
 				<?php esc_html_e( 'Start Your First Build', 'part-selector' ); ?>
 			</a>
 		</div>
 	<?php else : ?>
 		<div class="tgb-saved-builds-grid" id="tgb-saved-builds-grid">
 			<?php foreach ( $builds as $b ) :
-				$edit_url   = add_query_arg( 'saved_build_id', $b['id'], $builder_url );
+				$edit_url   = $builder_url ? add_query_arg( 'saved_build_id', $b['id'], $builder_url ) : '';
 				$b_share    = isset( $user_shares[ $b['id'] ] ) ? $user_shares[ $b['id'] ] : null;
 				$has_active = ( $b_share && empty( $b_share['isRevoked'] ) );
 			?>
@@ -115,7 +119,7 @@ $user_shares = class_exists( 'TGB_Shares' ) ? TGB_Shares::get_user_shares_map( g
 						</div>
 
 						<div class="tgb-build-card__actions">
-							<a href="<?php echo esc_url( $edit_url ); ?>" class="tgb-btn tgb-btn--primary tgb-btn-action tgb-btn-action--open" title="<?php esc_attr_e( 'Open and customize this build in the Gun Builder', 'part-selector' ); ?>">
+							<a <?php if ( $edit_url ) : ?>href="<?php echo esc_url( $edit_url ); ?>"<?php else : ?>role="link" aria-disabled="true"<?php endif; ?> class="tgb-btn tgb-btn--primary tgb-btn-action tgb-btn-action--open" title="<?php esc_attr_e( 'Open and customize this build in the Gun Builder', 'part-selector' ); ?>">
 								<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
 								<span><?php esc_html_e( 'Open in Builder', 'part-selector' ); ?></span>
 							</a>

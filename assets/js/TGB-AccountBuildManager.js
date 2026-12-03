@@ -24,6 +24,7 @@ export class TGB_AccountBuildManager {
 			this.activeSavedBuildId = null;
 			this.activeSavedBuildName = '';
 			this.activeSavedBuildUpdatedAt = null;
+			this.unrestoredSavedItems = null;
 			this.isDirty = false;
 			this.isSaving = false;
 			this.hasTransferredGuest = false;
@@ -86,7 +87,16 @@ export class TGB_AccountBuildManager {
 				this.buildState.subscribe((event) => {
 					if (!event || (this.persistence && this.persistence.isRestoring)) return;
 					switch (event.type) {
+						case 'reset':
+							this.unrestoredSavedItems = null;
+							this.markDirty();
+							break;
 						case 'base_gun_set':
+							if (this.unrestoredSavedItems?.baseProductId !== Number(event.state?.baseGun?.productId)) {
+								this.unrestoredSavedItems = null;
+							}
+							this.markDirty();
+							break;
 						case 'part_added':
 						case 'part_removed':
 						case 'rail_added':
@@ -118,6 +128,7 @@ export class TGB_AccountBuildManager {
 					this.activeSavedBuildId = null;
 					this.activeSavedBuildName = '';
 					this.activeSavedBuildUpdatedAt = null;
+					this.unrestoredSavedItems = null;
 					this.clearDirty();
 					this.updateUIForSavedBuild();
 					return origSwitch(targetBuildId);
@@ -196,6 +207,20 @@ export class TGB_AccountBuildManager {
 			};
 		}
 
+		getUnrestoredItems(savedItems, restoredItems) {
+			const remaining = [...(restoredItems || [])];
+			return (savedItems || []).filter(item => {
+				if (!item || !item.productId) return false;
+				const match = remaining.findIndex(restored =>
+					Number(restored.productId) === Number(item.productId) &&
+					(!item.instanceId || restored.instanceId === item.instanceId)
+				);
+				if (match === -1) return true;
+				remaining.splice(match, 1);
+				return false;
+			});
+		}
+
 		async handleSave() {
 			if (this.isSaving) return;
 			const serialized = this.serializeCurrentBuild();
@@ -210,7 +235,15 @@ export class TGB_AccountBuildManager {
 
 			try {
 				if (this.activeSavedBuildId) {
-					// Updating existing saved build
+					// Only edits to the same saved build carry forward its unrendered components.
+					const pending = this.unrestoredSavedItems;
+					if (pending?.buildId === this.activeSavedBuildId && pending.baseProductId === serialized.baseProductId) {
+						serialized.rails.push(...pending.rails);
+						serialized.parts.push(...pending.parts);
+						if (serialized.rails.length > 10 || serialized.parts.length > 30) {
+							throw new Error('This build includes unavailable items. Remove a visible item or save a new copy to stay within the build limits.');
+						}
+					}
 					serialized.name = this.activeSavedBuildName || 'My Gun Build';
 					if (this.activeSavedBuildUpdatedAt) {
 						serialized.lastModified = this.activeSavedBuildUpdatedAt;
@@ -406,11 +439,21 @@ export class TGB_AccountBuildManager {
 					this.activeSavedBuildId = buildData.id;
 					this.activeSavedBuildName = buildData.name;
 					this.activeSavedBuildUpdatedAt = buildData.updatedAt;
+					this.unrestoredSavedItems = null;
+					if (restoreRes.partial) {
+						const state = this.buildState.getState();
+						this.unrestoredSavedItems = {
+							buildId: buildData.id,
+							baseProductId: Number(buildData.baseProductId),
+							rails: this.getUnrestoredItems(buildData.rails, state.rails),
+							parts: this.getUnrestoredItems(buildData.parts, state.parts)
+						};
+					}
 					this.clearDirty();
 					this.updateUIForSavedBuild();
 
-					if (restoreRes.partial && restoreRes.message) {
-						if (this.productSelection) this.productSelection.showNotice(restoreRes.message, 'warning');
+					if (restoreRes.partial) {
+						if (this.productSelection) this.productSelection.showNotice('Some components could not be displayed. They will be kept when you save changes to this build.', 'warning');
 					} else {
 						if (this.productSelection) this.productSelection.showNotice(`Loaded saved build "${buildData.name}".`, 'info');
 					}
@@ -444,7 +487,13 @@ export class TGB_AccountBuildManager {
 				const data = await res.json();
 				this.renderSavedBuildsList(data.builds || []);
 			} catch (err) {
-				this.modalBody.innerHTML = `<div style="text-align: center; padding: 20px; color: #ef4444;">${err.message || 'Failed to load builds.'}</div>`;
+				this.modalBody.textContent = '';
+				const errEl = document.createElement('div');
+				errEl.style.textAlign = 'center';
+				errEl.style.padding = '20px';
+				errEl.style.color = '#ef4444';
+				errEl.textContent = (err && err.message) ? String(err.message) : 'Failed to load builds.';
+				this.modalBody.appendChild(errEl);
 			}
 		}
 
@@ -452,6 +501,32 @@ export class TGB_AccountBuildManager {
 			if (this.modal) {
 				this.modal.style.display = 'none';
 			}
+		}
+
+		/**
+		 * Parses and validates an image URL so legitimate WordPress, relative, and
+		 * protocol-relative CDN URLs work while dangerous schemes (javascript:, data:,
+		 * vbscript:, file:, etc.) are blocked.
+		 *
+		 * @param {unknown} rawUrl
+		 * @return {string} Safe http/https URL, or empty string if rejected.
+		 */
+		getSafeImageUrl(rawUrl) {
+			if (typeof rawUrl !== 'string') return '';
+			const trimmed = rawUrl.trim();
+			if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return '';
+			try {
+				const baseHref = (typeof window !== 'undefined' && window.location && window.location.href)
+					? window.location.href
+					: 'https://localhost/';
+				const parsed = new URL(trimmed, baseHref);
+				if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+					return parsed.href;
+				}
+			} catch (e) {
+				return '';
+			}
+			return '';
 		}
 
 		renderSavedBuildsList(builds) {
@@ -489,10 +564,12 @@ export class TGB_AccountBuildManager {
 				const thumbWrap = document.createElement('div');
 				thumbWrap.className = 'tgb-saved-build-card__thumb';
 
-				if (b.baseGunImage) {
+				const safeThumbUrl = this.getSafeImageUrl(b.baseGunImage);
+
+				if (safeThumbUrl) {
 					const img = document.createElement('img');
-					img.src = b.baseGunImage;
-					img.alt = b.name;
+					img.src = safeThumbUrl;
+					img.alt = b.name ? String(b.name) : '';
 					img.className = 'tgb-saved-build-card__base-img';
 					img.loading = 'lazy';
 					thumbWrap.appendChild(img);
@@ -529,16 +606,32 @@ export class TGB_AccountBuildManager {
 
 				const platform = document.createElement('p');
 				platform.className = 'tgb-saved-build-card__platform';
-				platform.innerHTML = `<strong>Platform:</strong> ${this.escapeHtml ? this.escapeHtml(b.baseGunName || 'None selected') : (b.baseGunName || 'None selected')}`;
+				const platformLabel = document.createElement('strong');
+				platformLabel.textContent = 'Platform:';
+				platform.appendChild(platformLabel);
+				platform.appendChild(document.createTextNode(' ' + (b.baseGunName || 'None selected')));
 
 				const specs = document.createElement('div');
 				specs.className = 'tgb-saved-build-card__specs';
-				const railsCount = b.railsCount !== undefined ? b.railsCount : (b.rails || []).length;
-				const partsCount = b.partsCount !== undefined ? b.partsCount : (b.parts || []).length;
-				specs.innerHTML = `
-					<span class="tgb-spec-badge"><strong>${railsCount}</strong> ${railsCount === 1 ? 'Rail' : 'Rails'}</span>
-					<span class="tgb-spec-badge"><strong>${partsCount}</strong> ${partsCount === 1 ? 'Component' : 'Components'}</span>
-				`;
+				const railsCount = Number(b.railsCount !== undefined ? b.railsCount : (b.rails || []).length) || 0;
+				const partsCount = Number(b.partsCount !== undefined ? b.partsCount : (b.parts || []).length) || 0;
+
+				const railsBadge = document.createElement('span');
+				railsBadge.className = 'tgb-spec-badge';
+				const railsStrong = document.createElement('strong');
+				railsStrong.textContent = String(railsCount);
+				railsBadge.appendChild(railsStrong);
+				railsBadge.appendChild(document.createTextNode(' ' + (railsCount === 1 ? 'Rail' : 'Rails')));
+
+				const partsBadge = document.createElement('span');
+				partsBadge.className = 'tgb-spec-badge';
+				const partsStrong = document.createElement('strong');
+				partsStrong.textContent = String(partsCount);
+				partsBadge.appendChild(partsStrong);
+				partsBadge.appendChild(document.createTextNode(' ' + (partsCount === 1 ? 'Component' : 'Components')));
+
+				specs.appendChild(railsBadge);
+				specs.appendChild(partsBadge);
 
 				// Actions Row
 				const actions = document.createElement('div');
@@ -685,63 +778,79 @@ export class TGB_AccountBuildManager {
 				});
 
 				const data = await res.json();
-				if (!res.ok) {
-					console.warn('[TGB Guest Transfer] Import request returned error: ' + JSON.stringify(data));
-					return { success: false, error: data };
+				if (!res.ok || !Array.isArray(data.results)) {
+					throw new Error(data.message || 'Guest builds could not be imported.');
 				}
 
-				if (data.results && Array.isArray(data.results)) {
-					let importedCount = 0;
-					for (const r of data.results) {
-						if (r.status === 'imported' || r.status === 'already_imported') {
-							importedCount++;
-							// Non-destructively remove imported build from guest sessionStorage workspace
-							if (this.guestBuildManager.workspace && Array.isArray(this.guestBuildManager.workspace.builds)) {
-								const idx = this.guestBuildManager.workspace.builds.findIndex(b => b.id === r.guest_id);
-								if (idx !== -1) {
-									this.guestBuildManager.workspace.builds.splice(idx, 1);
-								}
-							}
-						}
-					}
+				const guestManager = this.guestBuildManager;
+				const currentDrafts = new Map(guestManager.exportForAccountSync().map(draft => [draft.id, draft]));
+				const confirmed = new Set();
+				let importedCount = 0;
+				let failedCount = 0;
+				let skippedCount = 0;
+				let alreadyImportedCount = 0;
 
-					// Ensure at least 1 guest build slot remains if all were imported
-					if (this.guestBuildManager.workspace && this.guestBuildManager.workspace.builds.length === 0) {
-						this.guestBuildManager.workspace.builds.push({
-							id: 'build-1',
+				for (const [index, draft] of eligible.entries()) {
+					const outcome = data.results.find(item => item?.index === index && item.guest_id === draft.id);
+					if (outcome?.status === 'imported' || outcome?.status === 'already_imported') {
+						if (outcome.status === 'imported') importedCount++;
+						else alreadyImportedCount++;
+
+						// Leave local edits made while this request was in flight in the workspace.
+						if (JSON.stringify(currentDrafts.get(draft.id)) === JSON.stringify(draft)) {
+							confirmed.add(draft.id);
+						}
+					} else if (outcome?.status === 'skipped_limit') {
+						skippedCount++;
+					} else {
+						failedCount++;
+					}
+				}
+
+				const workspace = guestManager.workspace;
+				if (confirmed.size && workspace && Array.isArray(workspace.builds)) {
+					const oldBuilds = workspace.builds;
+					const oldActiveId = guestManager.activeBuildId;
+					const oldWorkspaceActiveId = workspace.activeBuildId;
+					workspace.builds = oldBuilds.filter(build => !confirmed.has(build.id));
+					if (!workspace.builds.length || (this.buildState && confirmed.has(oldActiveId))) {
+						// Keep the live canvas from saving over a different, unimported draft.
+						const now = Date.now();
+						const id = 'build-' + now.toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+						workspace.builds.push({
+							id,
 							name: 'Build 1',
-							createdAt: Date.now(),
-							updatedAt: Date.now(),
+							createdAt: now,
+							updatedAt: now,
 							baseProductId: null,
 							rails: [],
 							parts: []
 						});
-						this.guestBuildManager.workspace.activeBuildId = 'build-1';
-						this.guestBuildManager.activeBuildId = 'build-1';
+						guestManager.activeBuildId = id;
+					} else if (confirmed.has(oldActiveId)) {
+						guestManager.activeBuildId = workspace.builds[0].id;
 					}
-
-					this.guestBuildManager.saveWorkspace();
-					this.guestBuildManager.syncUI();
-
-					if (importedCount > 0) {
-						let msg = `${importedCount} guest ${importedCount === 1 ? 'build was' : 'builds were'} saved to your account.`;
-						if (data.skipped_count > 0) {
-							msg += ` (${data.skipped_count} could not be imported: 10-build account limit reached)`;
-						}
-						if (this.productSelection) {
-							this.productSelection.showNotice(msg, 'success');
-						}
-						if (this.currentBuild && typeof this.currentBuild.announce === 'function') {
-							this.currentBuild.announce(msg);
-						}
+					workspace.activeBuildId = guestManager.activeBuildId;
+					if (!guestManager.saveWorkspace()) {
+						workspace.builds = oldBuilds;
+						workspace.activeBuildId = oldWorkspaceActiveId;
+						guestManager.activeBuildId = oldActiveId;
 					}
-
-					return { success: true, importedCount, skippedCount: data.skipped_count || 0, data };
+					guestManager.syncUI();
 				}
-				return { success: true, importedCount: 0, skippedCount: 0, data };
+
+				const message = data.message || 'Guest build import finished.';
+				const noticeType = failedCount || skippedCount ? 'warning' : 'success';
+				if (this.productSelection) this.productSelection.showNotice(message, noticeType);
+				if (this.currentBuild?.announce) this.currentBuild.announce(message);
+
+				return { success: !failedCount, importedCount, skippedCount, failedCount, alreadyImportedCount, message };
 			} catch (err) {
-				console.warn('[TGB Guest Transfer] Import failed safely:', err);
-				return { success: false, error: err };
+				const message = 'Guest builds could not be imported. Your drafts are still in this browser session.';
+				if (this.productSelection) this.productSelection.showNotice(message, 'error');
+				if (this.currentBuild?.announce) this.currentBuild.announce(message);
+				console.warn('[TGB Guest Transfer] Import failed:', err);
+				return { success: false, importedCount: 0, skippedCount: 0, failedCount: eligible.length, message };
 			}
 		}
 	}

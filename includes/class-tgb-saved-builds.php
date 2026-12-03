@@ -30,6 +30,7 @@ class TGB_Saved_Builds {
 	const META_RAILS           = '_tgb_rails';
 	const META_PARTS           = '_tgb_parts';
 	const META_SOURCE_GUEST_ID = '_tgb_source_guest_id';
+	const META_GUEST_IMPORT_FINGERPRINT = '_tgb_guest_import_fingerprint';
 	const META_REVISION        = '_tgb_build_revision';
 
 	/**
@@ -41,6 +42,143 @@ class TGB_Saved_Builds {
 	 * WooCommerce My Account endpoint slug.
 	 */
 	const ACCOUNT_ENDPOINT = 'gun-builder-builds';
+
+	/**
+	 * Maximum raw JSON body size (bytes) for single build create/update endpoints.
+	 */
+	const MAX_BUILD_BODY_BYTES = 65536;
+
+	/**
+	 * Maximum raw JSON body size (bytes) for guest build import requests.
+	 */
+	const MAX_IMPORT_BODY_BYTES = 131072;
+
+	/**
+	 * Maximum character length for client-supplied identifiers (instanceId, sourceGuestId).
+	 */
+	const MAX_IDENTIFIER_LENGTH = 64;
+
+	/**
+	 * Supported logical canvas coordinate bounds (prevents unbounded canvas bounding-box math).
+	 */
+	const MIN_COORDINATE = -10000;
+	const MAX_COORDINATE = 10000;
+
+	/**
+	 * Resolves a publicly visible WooCommerce product or variation.
+	 *
+	 * Rejects missing, draft, private, pending, trashed, and password-protected products.
+	 * For variations, also verifies the parent variable product is published and not password-protected.
+	 *
+	 * @param int $product_id WooCommerce product or variation ID.
+	 * @return WC_Product|null Public product object, or null if unavailable.
+	 */
+	private static function get_public_product( $product_id ) {
+		if ( class_exists( 'TGB_Rail_Compatibility' ) && method_exists( 'TGB_Rail_Compatibility', 'get_public_product' ) ) {
+			return TGB_Rail_Compatibility::get_public_product( $product_id );
+		}
+
+		$product_id = absint( $product_id );
+		if ( $product_id <= 0 || ! function_exists( 'wc_get_product' ) ) {
+			return null;
+		}
+
+		$product = wc_get_product( $product_id );
+		if ( ! $product || ! ( $product instanceof WC_Product ) ) {
+			return null;
+		}
+
+		if ( 'publish' !== $product->get_status() ) {
+			return null;
+		}
+
+		if ( '' !== (string) get_post_field( 'post_password', $product->get_id() ) ) {
+			return null;
+		}
+
+		$parent_id = absint( $product->get_parent_id() );
+		if ( $product->is_type( 'variation' ) || $parent_id > 0 ) {
+			if ( $parent_id <= 0 ) {
+				return null;
+			}
+			$parent = wc_get_product( $parent_id );
+			if ( ! $parent || ! ( $parent instanceof WC_Product ) ) {
+				return null;
+			}
+			if ( 'publish' !== $parent->get_status() ) {
+				return null;
+			}
+			if ( '' !== (string) get_post_field( 'post_password', $parent->get_id() ) ) {
+				return null;
+			}
+		}
+
+		return $product;
+	}
+
+	/**
+	 * Logs an internal persistence error or exception when WordPress debug logging is enabled
+	 * without exposing internal details to clients.
+	 *
+	 * @param string           $context Method context label.
+	 * @param int              $user_id Authenticated user ID.
+	 * @param Throwable|string $error   Caught exception, error, or internal detail message.
+	 */
+	private static function log_internal_exception( $context, $user_id, $error ) {
+		if ( defined( 'WP_DEBUG_LOG' ) && WP_DEBUG_LOG ) {
+			$detail = ( $error instanceof Throwable ) ? $error->getMessage() : (string) $error;
+			error_log(
+				sprintf(
+					'[TGB Saved Builds] %s failed for user %d: %s',
+					sanitize_key( (string) $context ),
+					absint( $user_id ),
+					$detail
+				)
+			);
+		}
+	}
+
+	/**
+	 * Builds a preserved-reference context map from an existing saved build record.
+	 *
+	 * Allows legitimate non-destructive updates to an existing build when a previously valid
+	 * product later becomes unavailable, while preventing injection of new unavailable products
+	 * or increasing the count of unavailable references beyond what is already stored.
+	 *
+	 * @param int $build_id Saved build post ID.
+	 * @return array Existing stored product reference context.
+	 */
+	private static function build_existing_reference_context( $build_id ) {
+		$existing_base_id = absint( get_post_meta( $build_id, self::META_BASE_PRODUCT_ID, true ) );
+		$existing_rails   = get_post_meta( $build_id, self::META_RAILS, true );
+		$existing_parts   = get_post_meta( $build_id, self::META_PARTS, true );
+
+		$rail_counts = array();
+		if ( is_array( $existing_rails ) ) {
+			foreach ( $existing_rails as $r ) {
+				if ( is_array( $r ) && ! empty( $r['productId'] ) ) {
+					$r_pid                 = absint( $r['productId'] );
+					$rail_counts[ $r_pid ] = ( $rail_counts[ $r_pid ] ?? 0 ) + 1;
+				}
+			}
+		}
+
+		$part_counts = array();
+		if ( is_array( $existing_parts ) ) {
+			foreach ( $existing_parts as $p ) {
+				if ( is_array( $p ) && ! empty( $p['productId'] ) ) {
+					$p_pid                 = absint( $p['productId'] );
+					$part_counts[ $p_pid ] = ( $part_counts[ $p_pid ] ?? 0 ) + 1;
+				}
+			}
+		}
+
+		return array(
+			'baseProductId' => $existing_base_id,
+			'railCounts'    => $rail_counts,
+			'partCounts'    => $part_counts,
+		);
+	}
 
 	/**
 	 * Initialize hooks and subsystems.
@@ -189,7 +327,11 @@ class TGB_Saved_Builds {
 			<p><?php printf( esc_html__( 'You have %1$d of %2$d saved builds.', 'part-selector' ), $total_count, $max_builds ); ?></p>
 			<?php if ( empty( $builds ) ) : ?>
 				<p><?php esc_html_e( "You don't have any saved gun builds yet.", 'part-selector' ); ?></p>
-				<p><a href="<?php echo esc_url( $builder_url ); ?>" class="button"><?php esc_html_e( 'Launch Gun Builder', 'part-selector' ); ?></a></p>
+				<?php if ( $builder_url ) : ?>
+					<p><a href="<?php echo esc_url( $builder_url ); ?>" class="button"><?php esc_html_e( 'Launch Gun Builder', 'part-selector' ); ?></a></p>
+				<?php else : ?>
+					<p><?php esc_html_e( 'The Gun Builder page is currently unavailable.', 'part-selector' ); ?></p>
+				<?php endif; ?>
 			<?php endif; ?>
 		</div>
 		<?php
@@ -382,6 +524,14 @@ class TGB_Saved_Builds {
 	 * @return WP_REST_Response|WP_Error
 	 */
 	public static function rest_create_build( $request ) {
+		if ( strlen( (string) $request->get_body() ) > self::MAX_BUILD_BODY_BYTES ) {
+			return new WP_Error(
+				'tgb_payload_too_large',
+				__( 'Build payload exceeds maximum allowed size.', 'part-selector' ),
+				array( 'status' => 400 )
+			);
+		}
+
 		$user_id = get_current_user_id();
 		$body    = $request->get_json_params();
 
@@ -443,6 +593,14 @@ class TGB_Saved_Builds {
 			);
 		}
 
+		if ( strlen( (string) $request->get_body() ) > self::MAX_BUILD_BODY_BYTES ) {
+			return new WP_Error(
+				'tgb_payload_too_large',
+				__( 'Build payload exceeds maximum allowed size.', 'part-selector' ),
+				array( 'status' => 400 )
+			);
+		}
+
 		$body = $request->get_json_params();
 		if ( empty( $body ) || ! is_array( $body ) ) {
 			return new WP_Error(
@@ -452,11 +610,18 @@ class TGB_Saved_Builds {
 			);
 		}
 
-		// Optional concurrency conflict check.
+		// Optional concurrency conflict check (strictly validated to avoid PHP 8 TypeError on malformed timestamps).
 		$current_rev = (int) get_post_meta( $build_id, self::META_REVISION, true );
-		if ( isset( $body['expected_revision'] ) && (int) $body['expected_revision'] > 0 ) {
+		if ( array_key_exists( 'expected_revision', $body ) && null !== $body['expected_revision'] && '' !== $body['expected_revision'] ) {
+			if ( ! is_numeric( $body['expected_revision'] ) || (int) $body['expected_revision'] < 0 ) {
+				return new WP_Error(
+					'tgb_invalid_payload',
+					__( 'Invalid revision number.', 'part-selector' ),
+					array( 'status' => 400 )
+				);
+			}
 			$expected_rev = (int) $body['expected_revision'];
-			if ( $current_rev > $expected_rev ) {
+			if ( $expected_rev > 0 && $current_rev > $expected_rev ) {
 				return new WP_Error(
 					'tgb_concurrency_conflict',
 					__( 'This build has been modified elsewhere. Please reload the latest version or save as a new build.', 'part-selector' ),
@@ -466,9 +631,38 @@ class TGB_Saved_Builds {
 					)
 				);
 			}
-		} elseif ( isset( $body['lastModified'] ) ) {
+		} elseif ( array_key_exists( 'lastModified', $body ) && null !== $body['lastModified'] && '' !== $body['lastModified'] ) {
+			if ( ! is_scalar( $body['lastModified'] ) || is_bool( $body['lastModified'] ) ) {
+				return new WP_Error(
+					'tgb_invalid_payload',
+					__( 'Invalid lastModified timestamp.', 'part-selector' ),
+					array( 'status' => 400 )
+				);
+			}
+
 			$post_modified_ts = get_post_modified_time( 'U', false, $post );
-			$client_ts = is_numeric( $body['lastModified'] ) ? (int) $body['lastModified'] : strtotime( $body['lastModified'] );
+			if ( is_numeric( $body['lastModified'] ) ) {
+				$raw_num = (float) $body['lastModified'];
+				if ( ! is_finite( $raw_num ) || $raw_num <= 0 ) {
+					return new WP_Error(
+						'tgb_invalid_payload',
+						__( 'Invalid lastModified timestamp.', 'part-selector' ),
+						array( 'status' => 400 )
+					);
+				}
+				$client_ts = (int) round( $raw_num );
+			} else {
+				$parsed_ts = strtotime( (string) $body['lastModified'] );
+				if ( false === $parsed_ts || $parsed_ts <= 0 ) {
+					return new WP_Error(
+						'tgb_invalid_payload',
+						__( 'Invalid lastModified timestamp.', 'part-selector' ),
+						array( 'status' => 400 )
+					);
+				}
+				$client_ts = (int) $parsed_ts;
+			}
+
 			if ( $client_ts > 2000000000 ) {
 				$client_ts = (int) round( $client_ts / 1000 );
 			}
@@ -483,16 +677,35 @@ class TGB_Saved_Builds {
 
 		// If only renaming:
 		if ( isset( $body['name'] ) && ! isset( $body['baseProductId'] ) && ! isset( $body['rails'] ) && ! isset( $body['parts'] ) ) {
-			$name = sanitize_text_field( trim( $body['name'] ) );
+			if ( ! is_scalar( $body['name'] ) ) {
+				return new WP_Error( 'tgb_invalid_name', __( 'Build name must be text.', 'part-selector' ), array( 'status' => 400 ) );
+			}
+			$name = sanitize_text_field( trim( (string) $body['name'] ) );
 			if ( empty( $name ) ) {
 				return new WP_Error( 'tgb_empty_name', __( 'Build name cannot be empty.', 'part-selector' ), array( 'status' => 400 ) );
 			}
-			wp_update_post(
+			if ( mb_strlen( $name ) > 100 ) {
+				$name = mb_substr( $name, 0, 100 );
+			}
+			$renamed = wp_update_post(
 				array(
 					'ID'         => $build_id,
 					'post_title' => $name,
-				)
+				),
+				true
 			);
+			if ( is_wp_error( $renamed ) || ! $renamed ) {
+				self::log_internal_exception(
+					'rest_update_build_rename',
+					$user_id,
+					is_wp_error( $renamed ) ? $renamed->get_error_message() : 'wp_update_post returned 0'
+				);
+				return new WP_Error(
+					'tgb_update_failed',
+					__( 'Unable to rename the build at this time. Please try again.', 'part-selector' ),
+					array( 'status' => 500 )
+				);
+			}
 			update_post_meta( $build_id, self::META_REVISION, $current_rev + 1 );
 			$detail = self::get_build_detail( $build_id, $user_id );
 			$payload = $detail;
@@ -501,8 +714,10 @@ class TGB_Saved_Builds {
 			return new WP_REST_Response( $payload, 200 );
 		}
 
-		// Full build update:
-		$validated = self::validate_build_data( $body );
+		// Full build update: pass existing stored references so unchanged legacy unavailable products remain preserved,
+		// while still rejecting any newly supplied unavailable product ID.
+		$existing_context = self::build_existing_reference_context( $build_id );
+		$validated        = self::validate_build_data( $body, $existing_context );
 		if ( is_wp_error( $validated ) ) {
 			return $validated;
 		}
@@ -594,9 +809,14 @@ class TGB_Saved_Builds {
 			return new WP_Error( 'tgb_build_not_found', __( 'Unable to load build for duplication.', 'part-selector' ), array( 'status' => 404 ) );
 		}
 
+		$dup_name = sprintf( __( '%s (Copy)', 'part-selector' ), $source_detail['name'] );
+		if ( mb_strlen( $dup_name ) > 100 ) {
+			$dup_name = mb_substr( $dup_name, 0, 100 );
+		}
+
 		$duplicate_data = array(
 			'schemaVersion' => 2,
-			'name'          => sprintf( __( '%s (Copy)', 'part-selector' ), $source_detail['name'] ),
+			'name'          => $dup_name,
 			'baseProductId' => $source_detail['baseProductId'],
 			'rails'         => $source_detail['rails'],
 			'parts'         => $source_detail['parts'],
@@ -625,21 +845,69 @@ class TGB_Saved_Builds {
 	 * @return WP_REST_Response|WP_Error
 	 */
 	public static function rest_import_guest_builds( $request ) {
+		if ( strlen( (string) $request->get_body() ) > self::MAX_IMPORT_BODY_BYTES ) {
+			return new WP_Error(
+				'tgb_payload_too_large',
+				__( 'Guest import payload exceeds maximum allowed size.', 'part-selector' ),
+				array( 'status' => 400 )
+			);
+		}
+
 		$user_id = get_current_user_id();
 		$body    = $request->get_json_params();
 
-		$guest_builds = isset( $body['builds'] ) && is_array( $body['builds'] )
-			? $body['builds']
-			: ( is_array( $body ) ? $body : array() );
+		if ( ! is_array( $body ) ) {
+			return new WP_Error(
+				'tgb_invalid_payload',
+				__( 'Invalid guest import payload.', 'part-selector' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		if ( array_key_exists( 'builds', $body ) ) {
+			if ( ! is_array( $body['builds'] ) ) {
+				return new WP_Error(
+					'tgb_invalid_payload',
+					__( 'Guest builds field must be a list.', 'part-selector' ),
+					array( 'status' => 400 )
+				);
+			}
+			$guest_builds = $body['builds'];
+		} else {
+			$guest_builds = $body;
+		}
+
+		// Require sequential list (reject associative objects submitted directly as builds).
+		if ( ! empty( $guest_builds ) && array_keys( $guest_builds ) !== range( 0, count( $guest_builds ) - 1 ) ) {
+			return new WP_Error(
+				'tgb_invalid_payload',
+				__( 'Guest builds payload must be a list of build drafts.', 'part-selector' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		if ( count( $guest_builds ) > self::MAX_ACCOUNT_BUILDS ) {
+			return new WP_Error(
+				'tgb_too_many_guest_builds',
+				__( 'Cannot import more than 10 guest builds in a single request.', 'part-selector' ),
+				array( 'status' => 400 )
+			);
+		}
 
 		if ( empty( $guest_builds ) ) {
 			return new WP_REST_Response(
 				array(
-					'imported'         => array(),
-					'skipped_limit'    => array(),
-					'already_imported' => array(),
-					'message'          => __( 'No guest builds were provided for import.', 'part-selector' ),
-					'total_count'      => self::count_user_builds( $user_id ),
+					'imported_count'         => 0,
+					'skipped_count'          => 0,
+					'failed_count'           => 0,
+					'already_imported_count' => 0,
+					'results'                => array(),
+					'imported'               => array(),
+					'skipped_limit'          => array(),
+					'already_imported'       => array(),
+					'failed'                 => array(),
+					'message'                => __( 'No guest builds were provided for import.', 'part-selector' ),
+					'total_count'            => self::count_user_builds( $user_id ),
 				),
 				200
 			);
@@ -655,123 +923,131 @@ class TGB_Saved_Builds {
 		}
 
 		try {
-			// Retrieve all existing guest source IDs already imported by this user (under customer lock)
-			$existing_imported_guest_ids = self::get_user_imported_guest_ids( $user_id );
-
-			$current_count   = self::count_user_builds( $user_id );
-			$available_slots = max( 0, self::MAX_ACCOUNT_BUILDS - $current_count );
-
 			$imported         = array();
 			$skipped_limit    = array();
 			$already_imported = array();
+			$failed           = array();
 			$results          = array();
 
-			foreach ( $guest_builds as $draft ) {
+			foreach ( $guest_builds as $idx => $draft ) {
 				if ( ! is_array( $draft ) ) {
-					continue;
-				}
-
-				$guest_id = isset( $draft['id'] ) ? sanitize_text_field( $draft['id'] ) : '';
-				if ( empty( $guest_id ) ) {
-					continue;
-				}
-
-				// 1. Idempotency check: already imported by this customer?
-				if ( in_array( $guest_id, $existing_imported_guest_ids, true ) ) {
-					$already_imported[] = $guest_id;
-					$results[]          = array(
-						'guest_id' => $guest_id,
-						'status'   => 'already_imported',
-						'message'  => __( 'Draft already imported to this account.', 'part-selector' ),
-					);
-					continue;
-				}
-
-				// 2. Account limit check.
-				if ( count( $imported ) >= $available_slots ) {
-					$skipped_limit[] = $guest_id;
-					$results[]       = array(
-						'guest_id' => $guest_id,
-						'status'   => 'skipped_limit',
-						'message'  => __( 'Account 10-build limit reached.', 'part-selector' ),
-					);
-					continue;
-				}
-
-				// 3. Must have a valid base product ID to be worth saving.
-				$base_pid = isset( $draft['baseProductId'] ) ? absint( $draft['baseProductId'] ) : 0;
-				if ( $base_pid <= 0 ) {
-					// Empty draft: skip or treat as already handled.
-					$already_imported[] = $guest_id;
-					$results[]          = array(
-						'guest_id' => $guest_id,
-						'status'   => 'already_imported',
-						'message'  => __( 'Empty draft ignored.', 'part-selector' ),
-					);
-					continue;
-				}
-
-				$validated = self::validate_build_data( $draft );
-				if ( is_wp_error( $validated ) ) {
+					$failed[]  = '';
 					$results[] = array(
-						'guest_id' => $guest_id,
+						'guest_id' => '',
+						'index'    => $idx,
 						'status'   => 'invalid',
-						'message'  => $validated->get_error_message(),
+						'message'  => __( 'Malformed guest build entry.', 'part-selector' ),
 					);
 					continue;
 				}
 
-				// Attach source guest ID for future idempotency.
-				$validated['sourceGuestId'] = $guest_id;
+				if ( ! isset( $draft['id'] ) || ! is_string( $draft['id'] ) ) {
+					$failed[]  = '';
+					$results[] = array(
+						'guest_id' => '',
+						'index'    => $idx,
+						'status'   => 'invalid',
+						'message'  => __( 'Guest build ID is missing or invalid.', 'part-selector' ),
+					);
+					continue;
+				}
 
-				$new_id = self::persist_build_record( $user_id, $validated );
-				if ( ! is_wp_error( $new_id ) ) {
-					$imported[]                    = $guest_id;
-					$existing_imported_guest_ids[] = $guest_id;
-					$results[]                     = array(
-						'guest_id' => $guest_id,
-						'status'   => 'imported',
-						'build_id' => $new_id,
-						'name'     => $validated['name'],
-					);
-				} elseif ( 'tgb_already_imported' === $new_id->get_error_code() ) {
-					$already_imported[]            = $guest_id;
-					$existing_imported_guest_ids[] = $guest_id;
-					$results[]                     = array(
-						'guest_id' => $guest_id,
-						'status'   => 'already_imported',
-						'message'  => __( 'Draft already imported to this account.', 'part-selector' ),
-					);
-				} elseif ( 'tgb_build_limit_reached' === $new_id->get_error_code() ) {
-					$skipped_limit[] = $guest_id;
-					$results[]       = array(
-						'guest_id' => $guest_id,
-						'status'   => 'skipped_limit',
-						'message'  => __( 'Account 10-build limit reached.', 'part-selector' ),
-					);
-				} else {
+				$raw_guest_id = $draft['id'];
+				$guest_id     = sanitize_text_field( $raw_guest_id );
+				if ( '' === $guest_id || strlen( $raw_guest_id ) > self::MAX_IDENTIFIER_LENGTH || $guest_id !== $raw_guest_id ) {
+					$failed[]  = $guest_id;
 					$results[] = array(
 						'guest_id' => $guest_id,
-						'status'   => 'error',
-						'message'  => $new_id->get_error_message(),
+						'index'    => $idx,
+						'status'   => 'invalid',
+						'message'  => __( 'Guest build ID is invalid or exceeds 64 characters.', 'part-selector' ),
 					);
+					continue;
 				}
+
+				$validated   = self::validate_build_data( $draft );
+				$fingerprint = wp_json_encode( $draft );
+				if ( is_wp_error( $validated ) || false === $fingerprint ) {
+					$failed[]  = $guest_id;
+					$results[] = array(
+						'guest_id' => $guest_id,
+						'index'    => $idx,
+						'status'   => 'invalid',
+						'message'  => is_wp_error( $validated ) ? $validated->get_error_message() : __( 'Invalid guest build.', 'part-selector' ),
+					);
+					continue;
+				}
+
+				// A browser-local ID can be reused. Only an exact, completed import can acknowledge a retry.
+				$validated['sourceGuestId'] = $guest_id;
+				$new_id = self::persist_build_record( $user_id, $validated, hash( 'sha256', $fingerprint ) );
+				$result = array( 'guest_id' => $guest_id, 'index' => $idx );
+
+				if ( ! is_wp_error( $new_id ) ) {
+					$imported[]         = $guest_id;
+					$result['status']   = 'imported';
+					$result['build_id'] = $new_id;
+					$result['name']     = $validated['name'];
+				} else {
+					$result['message'] = $new_id->get_error_message();
+					switch ( $new_id->get_error_code() ) {
+						case 'tgb_already_imported':
+							$already_imported[] = $guest_id;
+							$result['status']   = 'already_imported';
+							break;
+						case 'tgb_build_limit_reached':
+							$skipped_limit[]  = $guest_id;
+							$result['status'] = 'skipped_limit';
+							break;
+						default:
+							$failed[]         = $guest_id;
+							$result['status'] = 'error';
+							break;
+					}
+				}
+				$results[] = $result;
 			}
 		} catch ( Throwable $t ) {
-			return new WP_Error( 'tgb_import_error', $t->getMessage(), array( 'status' => 500 ) );
+			self::log_internal_exception( 'rest_import_guest_builds', $user_id, $t );
+			return new WP_Error(
+				'tgb_import_error',
+				__( 'Unable to import guest builds at this time. Please try again.', 'part-selector' ),
+				array( 'status' => 500 )
+			);
 		} finally {
 			self::release_customer_lock( $user_id );
 		}
 
-		$imported_count = count( $imported );
-		$skipped_count  = count( $skipped_limit );
+		$imported_count         = count( $imported );
+		$skipped_count          = count( $skipped_limit );
+		$failed_count           = count( $failed );
+		$already_imported_count = count( $already_imported );
 
-		if ( $imported_count > 0 && $skipped_count > 0 ) {
-			$msg = sprintf(
-				__( '%1$d build(s) saved to your account. %2$d build(s) could not be imported because your account reached the 10-build limit.', 'part-selector' ),
-				$imported_count,
-				$skipped_count
+		if ( $imported_count > 0 && ( $skipped_count > 0 || $failed_count > 0 ) ) {
+			$parts_msg = array(
+				sprintf(
+					_n(
+						'%d guest build was saved to your account.',
+						'%d guest builds were saved to your account.',
+						$imported_count,
+						'part-selector'
+					),
+					$imported_count
+				),
 			);
+			if ( $skipped_count > 0 ) {
+				$parts_msg[] = sprintf(
+					__( '%d build(s) could not be imported because your account reached the 10-build limit.', 'part-selector' ),
+					$skipped_count
+				);
+			}
+			if ( $failed_count > 0 ) {
+				$parts_msg[] = sprintf(
+					__( '%d build(s) could not be imported because one or more items are invalid or no longer available.', 'part-selector' ),
+					$failed_count
+				);
+			}
+			$msg = implode( ' ', $parts_msg );
 		} elseif ( $imported_count > 0 ) {
 			$msg = sprintf(
 				_n(
@@ -782,6 +1058,22 @@ class TGB_Saved_Builds {
 				),
 				$imported_count
 			);
+		} elseif ( $failed_count > 0 && $skipped_count > 0 ) {
+			$msg = sprintf(
+				__( '%1$d build(s) could not be imported due to unavailable or invalid items, and %2$d build(s) exceeded the 10-build account limit.', 'part-selector' ),
+				$failed_count,
+				$skipped_count
+			);
+		} elseif ( $failed_count > 0 ) {
+			$msg = sprintf(
+				_n(
+					'%d guest build could not be imported because one or more items are invalid or no longer available.',
+					'%d guest builds could not be imported because one or more items are invalid or no longer available.',
+					$failed_count,
+					'part-selector'
+				),
+				$failed_count
+			);
 		} elseif ( $skipped_count > 0 ) {
 			$msg = __( 'Your guest builds could not be imported because your account has already reached the maximum of 10 saved builds.', 'part-selector' );
 		} else {
@@ -790,14 +1082,17 @@ class TGB_Saved_Builds {
 
 		return new WP_REST_Response(
 			array(
-				'imported_count'   => $imported_count,
-				'skipped_count'    => $skipped_count,
-				'results'          => $results,
-				'imported'         => $imported,
-				'skipped_limit'    => $skipped_limit,
-				'already_imported' => $already_imported,
-				'message'          => $msg,
-				'total_count'      => self::count_user_builds( $user_id ),
+				'imported_count'         => $imported_count,
+				'skipped_count'          => $skipped_count,
+				'failed_count'           => $failed_count,
+				'already_imported_count' => $already_imported_count,
+				'results'                => $results,
+				'imported'               => $imported,
+				'skipped_limit'          => $skipped_limit,
+				'already_imported'       => $already_imported,
+				'failed'                 => $failed,
+				'message'                => $msg,
+				'total_count'            => self::count_user_builds( $user_id ),
 			),
 			200
 		);
@@ -914,12 +1209,18 @@ class TGB_Saved_Builds {
 
 		$base_product = null;
 		if ( $base_pid > 0 ) {
-			$p = wc_get_product( $base_pid );
+			$p = self::get_public_product( $base_pid );
 			if ( $p ) {
 				$base_product = array(
 					'id'        => $base_pid,
 					'name'      => $p->get_name(),
 					'available' => $p->is_purchasable() && $p->is_in_stock(),
+				);
+			} else {
+				$base_product = array(
+					'id'        => $base_pid,
+					'name'      => __( 'Unavailable Product', 'part-selector' ),
+					'available' => false,
 				);
 			}
 		}
@@ -976,11 +1277,13 @@ class TGB_Saved_Builds {
 		$rails    = get_post_meta( $post->ID, self::META_RAILS, true );
 		$parts    = get_post_meta( $post->ID, self::META_PARTS, true );
 
-		$base_gun_name  = __( 'None selected', 'part-selector' );
-		$base_gun_image = '';
+		$base_gun_name    = __( 'None selected', 'part-selector' );
+		$base_gun_image   = '';
+		$pdata            = null;
+		$base_unavailable = false;
 
 		if ( $base_pid > 0 ) {
-			$p = wc_get_product( $base_pid );
+			$p = self::get_public_product( $base_pid );
 			if ( $p ) {
 				$base_gun_name = $p->get_name();
 				// Use the builder first gallery image if available, else thumbnail.
@@ -993,49 +1296,90 @@ class TGB_Saved_Builds {
 						$base_gun_image = wp_get_attachment_image_url( $img_id, 'thumbnail' ) ?: '';
 					}
 				}
+			} else {
+				$base_gun_name    = __( 'Unavailable Product', 'part-selector' );
+				$base_gun_image   = '';
+				$base_unavailable = true;
 			}
 		}
 
 		$enriched_rails = array();
 		if ( is_array( $rails ) ) {
 			foreach ( $rails as $r ) {
+				if ( ! is_array( $r ) ) {
+					continue;
+				}
 				$r_pid   = ! empty( $r['productId'] ) ? absint( $r['productId'] ) : 0;
-				$r_pdata = $r_pid > 0 ? TGB_Product_Data::get_product_data( $r_pid ) : null;
-				$enriched_rails[] = array_merge(
-					$r,
-					array(
-						'name'          => $r_pdata ? $r_pdata['name'] : 'Rail',
-						'reference_mm'  => ( $r_pdata && ! empty( $r_pdata['reference_mm'] ) ) ? (float) $r_pdata['reference_mm'] : 100.0,
-						'builder_image' => $r_pdata ? $r_pdata['builder_image'] : null,
-					)
-				);
+				$r_pub   = $r_pid > 0 ? self::get_public_product( $r_pid ) : null;
+				$r_pdata = $r_pub ? TGB_Product_Data::get_product_data( $r_pid ) : null;
+				if ( $r_pub ) {
+					$enriched_rails[] = array_merge(
+						$r,
+						array(
+							'name'          => $r_pdata ? $r_pdata['name'] : $r_pub->get_name(),
+							'reference_mm'  => ( $r_pdata && ! empty( $r_pdata['reference_mm'] ) ) ? (float) $r_pdata['reference_mm'] : 100.0,
+							'builder_image' => $r_pdata ? $r_pdata['builder_image'] : null,
+						)
+					);
+				} else {
+					$enriched_rails[] = array_merge(
+						$r,
+						array(
+							'name'          => __( 'Unavailable Product', 'part-selector' ),
+							'reference_mm'  => 100.0,
+							'builder_image' => null,
+							'unavailable'   => true,
+						)
+					);
+				}
 			}
 		}
 
 		$enriched_parts = array();
 		if ( is_array( $parts ) ) {
 			foreach ( $parts as $part ) {
+				if ( ! is_array( $part ) ) {
+					continue;
+				}
 				$p_pid   = ! empty( $part['productId'] ) ? absint( $part['productId'] ) : 0;
-				$p_pdata = $p_pid > 0 ? TGB_Product_Data::get_product_data( $p_pid ) : null;
-				$enriched_parts[] = array_merge(
-					$part,
-					array(
-						'name'          => $p_pdata ? $p_pdata['name'] : 'Component',
-						'reference_mm'  => ( $p_pdata && ! empty( $p_pdata['reference_mm'] ) ) ? (float) $p_pdata['reference_mm'] : 100.0,
-						'builder_image' => $p_pdata ? $p_pdata['builder_image'] : null,
-					)
-				);
+				$p_pub   = $p_pid > 0 ? self::get_public_product( $p_pid ) : null;
+				$p_pdata = $p_pub ? TGB_Product_Data::get_product_data( $p_pid ) : null;
+				if ( $p_pub ) {
+					$enriched_parts[] = array_merge(
+						$part,
+						array(
+							'name'          => $p_pdata ? $p_pdata['name'] : $p_pub->get_name(),
+							'reference_mm'  => ( $p_pdata && ! empty( $p_pdata['reference_mm'] ) ) ? (float) $p_pdata['reference_mm'] : 100.0,
+							'builder_image' => $p_pdata ? $p_pdata['builder_image'] : null,
+						)
+					);
+				} else {
+					$enriched_parts[] = array_merge(
+						$part,
+						array(
+							'name'          => __( 'Unavailable Product', 'part-selector' ),
+							'reference_mm'  => 100.0,
+							'builder_image' => null,
+							'unavailable'   => true,
+						)
+					);
+				}
 			}
+		}
+
+		$base_gun_preview = array(
+			'productId'     => $base_pid,
+			'name'          => $base_gun_name,
+			'reference_mm'  => ( is_array( $pdata ) && ! empty( $pdata['reference_mm'] ) ) ? (float) $pdata['reference_mm'] : 800.0,
+			'builder_image' => ( is_array( $pdata ) && ! empty( $pdata['builder_image'] ) ) ? $pdata['builder_image'] : null,
+		);
+		if ( $base_unavailable ) {
+			$base_gun_preview['unavailable'] = true;
 		}
 
 		$preview_data = array(
 			'name'    => $post->post_title,
-			'baseGun' => array(
-				'productId'     => $base_pid,
-				'name'          => $base_gun_name,
-				'reference_mm'  => ( isset( $pdata ) && ! empty( $pdata['reference_mm'] ) ) ? (float) $pdata['reference_mm'] : 800.0,
-				'builder_image' => ( isset( $pdata ) && ! empty( $pdata['builder_image'] ) ) ? $pdata['builder_image'] : null,
-			),
+			'baseGun' => $base_gun_preview,
 			'rails'   => $enriched_rails,
 			'parts'   => $enriched_parts,
 		);
@@ -1060,15 +1404,33 @@ class TGB_Saved_Builds {
 	/**
 	 * Validates raw submitted build JSON against schema limits.
 	 *
-	 * @param array $data
+	 * When $existing_context is provided (during an update to an already-owned saved build),
+	 * unchanged product references that were already persisted remain allowed even if those
+	 * products later became unavailable, while any newly supplied unavailable product ID is rejected.
+	 *
+	 * @param array      $data             Raw build configuration payload.
+	 * @param array|null $existing_context Optional existing stored references map for legacy updates.
 	 * @return array|WP_Error Sanitized data structure.
 	 */
-	public static function validate_build_data( $data ) {
+	public static function validate_build_data( $data, $existing_context = null ) {
 		if ( ! is_array( $data ) ) {
 			return new WP_Error( 'tgb_invalid_payload', __( 'Payload must be an object.', 'part-selector' ), array( 'status' => 400 ) );
 		}
 
-		$name = isset( $data['name'] ) ? sanitize_text_field( trim( $data['name'] ) ) : '';
+		$existing_base_id    = ( is_array( $existing_context ) && ! empty( $existing_context['baseProductId'] ) )
+			? absint( $existing_context['baseProductId'] )
+			: 0;
+		$preserved_rail_pool = ( is_array( $existing_context ) && isset( $existing_context['railCounts'] ) && is_array( $existing_context['railCounts'] ) )
+			? $existing_context['railCounts']
+			: array();
+		$preserved_part_pool = ( is_array( $existing_context ) && isset( $existing_context['partCounts'] ) && is_array( $existing_context['partCounts'] ) )
+			? $existing_context['partCounts']
+			: array();
+
+		if ( array_key_exists( 'name', $data ) && null !== $data['name'] && ! is_scalar( $data['name'] ) ) {
+			return new WP_Error( 'tgb_invalid_name', __( 'Build name must be text.', 'part-selector' ), array( 'status' => 400 ) );
+		}
+		$name = ( isset( $data['name'] ) && is_scalar( $data['name'] ) ) ? sanitize_text_field( trim( (string) $data['name'] ) ) : '';
 		if ( empty( $name ) ) {
 			$name = __( 'My Custom Build', 'part-selector' );
 		}
@@ -1080,34 +1442,104 @@ class TGB_Saved_Builds {
 			return new WP_Error( 'tgb_invalid_payload', __( 'A valid base weapon product ID is required.', 'part-selector' ), array( 'status' => 400 ) );
 		}
 		$base_product_id = absint( $data['baseProductId'] );
+		$base_is_public  = ( null !== self::get_public_product( $base_product_id ) );
+		$base_preserved  = ( $existing_base_id > 0 && $base_product_id === $existing_base_id );
+		if ( ! $base_is_public && ! $base_preserved ) {
+			return new WP_Error(
+				'tgb_unavailable_product',
+				__( 'The selected base weapon is not available.', 'part-selector' ),
+				array( 'status' => 400 )
+			);
+		}
 
 		if ( isset( $data['rails'] ) && ! is_array( $data['rails'] ) ) {
 			return new WP_Error( 'tgb_invalid_payload', __( 'Rails must be an array.', 'part-selector' ), array( 'status' => 400 ) );
 		}
 
-		// Validate Rails array (max 10).
+		// Validate Rails array (max 10, sequential list of objects).
 		$clean_rails = array();
 		if ( isset( $data['rails'] ) && is_array( $data['rails'] ) ) {
+			if ( ! empty( $data['rails'] ) && array_keys( $data['rails'] ) !== range( 0, count( $data['rails'] ) - 1 ) ) {
+				return new WP_Error( 'tgb_invalid_payload', __( 'Rails must be a list of rail objects.', 'part-selector' ), array( 'status' => 400 ) );
+			}
 			if ( count( $data['rails'] ) > 10 ) {
 				return new WP_Error( 'tgb_too_many_rails', __( 'Build exceeds the maximum allowable rails limit (10).', 'part-selector' ), array( 'status' => 400 ) );
 			}
 
 			foreach ( $data['rails'] as $r ) {
-				if ( ! is_array( $r ) ) continue;
-				$pid = isset( $r['productId'] ) ? absint( $r['productId'] ) : 0;
-				$pos = isset( $r['position'] ) ? sanitize_key( $r['position'] ) : 'bottom';
+				if ( ! is_array( $r ) ) {
+					return new WP_Error( 'tgb_invalid_payload', __( 'Each rail entry must be an object.', 'part-selector' ), array( 'status' => 400 ) );
+				}
+
+				$pid = ( isset( $r['productId'] ) && is_numeric( $r['productId'] ) ) ? absint( $r['productId'] ) : 0;
+				if ( $pid <= 0 ) {
+					return new WP_Error( 'tgb_unavailable_product', __( 'One or more selected rail products are not available.', 'part-selector' ), array( 'status' => 400 ) );
+				}
+
+				if ( null === self::get_public_product( $pid ) ) {
+					if ( ! empty( $preserved_rail_pool[ $pid ] ) && $preserved_rail_pool[ $pid ] > 0 ) {
+						$preserved_rail_pool[ $pid ]--;
+					} else {
+						return new WP_Error(
+							'tgb_unavailable_product',
+							__( 'One or more selected rail products are not available.', 'part-selector' ),
+							array( 'status' => 400 )
+						);
+					}
+				}
+
+				$pos = ( isset( $r['position'] ) && is_scalar( $r['position'] ) ) ? sanitize_key( (string) $r['position'] ) : 'bottom';
 				if ( ! in_array( $pos, array( 'top', 'bottom' ), true ) ) {
 					$pos = 'bottom';
 				}
-				$inst_id = isset( $r['instanceId'] ) ? sanitize_text_field( $r['instanceId'] ) : 'rail-' . wp_generate_password( 6, false );
+
+				if ( array_key_exists( 'instanceId', $r ) && null !== $r['instanceId'] && '' !== $r['instanceId'] ) {
+					if ( ! is_scalar( $r['instanceId'] ) || is_bool( $r['instanceId'] ) ) {
+						return new WP_Error( 'tgb_invalid_instance_id', __( 'Rail instanceId must be a string.', 'part-selector' ), array( 'status' => 400 ) );
+					}
+					$raw_inst = trim( (string) $r['instanceId'] );
+					if ( strlen( $raw_inst ) > self::MAX_IDENTIFIER_LENGTH ) {
+						return new WP_Error( 'tgb_invalid_instance_id', __( 'Rail instanceId cannot exceed 64 characters.', 'part-selector' ), array( 'status' => 400 ) );
+					}
+					$inst_id = sanitize_text_field( $raw_inst );
+					if ( '' === $inst_id ) {
+						return new WP_Error( 'tgb_invalid_instance_id', __( 'Rail instanceId is invalid.', 'part-selector' ), array( 'status' => 400 ) );
+					}
+				} else {
+					$inst_id = 'rail-' . wp_generate_password( 6, false );
+				}
+
+				$rx = 0;
+				if ( array_key_exists( 'x', $r ) && null !== $r['x'] ) {
+					if ( ! is_numeric( $r['x'] ) || ! is_finite( (float) $r['x'] ) || (float) $r['x'] < self::MIN_COORDINATE || (float) $r['x'] > self::MAX_COORDINATE ) {
+						return new WP_Error( 'tgb_invalid_coordinates', __( 'Rail coordinates are outside supported limits.', 'part-selector' ), array( 'status' => 400 ) );
+					}
+					$rx = (int) round( (float) $r['x'] );
+				}
+
+				$ry = 0;
+				if ( array_key_exists( 'y', $r ) && null !== $r['y'] ) {
+					if ( ! is_numeric( $r['y'] ) || ! is_finite( (float) $r['y'] ) || (float) $r['y'] < self::MIN_COORDINATE || (float) $r['y'] > self::MAX_COORDINATE ) {
+						return new WP_Error( 'tgb_invalid_coordinates', __( 'Rail coordinates are outside supported limits.', 'part-selector' ), array( 'status' => 400 ) );
+					}
+					$ry = (int) round( (float) $r['y'] );
+				}
+
+				$rz = 15;
+				if ( array_key_exists( 'zIndex', $r ) && null !== $r['zIndex'] ) {
+					if ( ! is_numeric( $r['zIndex'] ) || ! is_finite( (float) $r['zIndex'] ) ) {
+						return new WP_Error( 'tgb_invalid_payload', __( 'Rail zIndex must be a valid number.', 'part-selector' ), array( 'status' => 400 ) );
+					}
+					$rz = max( 1, min( 1000, (int) $r['zIndex'] ) );
+				}
 
 				$clean_rails[] = array(
 					'instanceId' => $inst_id,
 					'productId'  => $pid,
 					'position'   => $pos,
-					'x'          => isset( $r['x'] ) ? (int) round( (float) $r['x'] ) : 0,
-					'y'          => isset( $r['y'] ) ? (int) round( (float) $r['y'] ) : 0,
-					'zIndex'     => isset( $r['zIndex'] ) ? (int) $r['zIndex'] : 15,
+					'x'          => $rx,
+					'y'          => $ry,
+					'zIndex'     => $rz,
 				);
 			}
 		}
@@ -1116,24 +1548,84 @@ class TGB_Saved_Builds {
 			return new WP_Error( 'tgb_invalid_payload', __( 'Parts must be an array.', 'part-selector' ), array( 'status' => 400 ) );
 		}
 
-		// Validate Parts array (max 30).
+		// Validate Parts array (max 30, sequential list of objects).
 		$clean_parts = array();
 		if ( isset( $data['parts'] ) && is_array( $data['parts'] ) ) {
+			if ( ! empty( $data['parts'] ) && array_keys( $data['parts'] ) !== range( 0, count( $data['parts'] ) - 1 ) ) {
+				return new WP_Error( 'tgb_invalid_payload', __( 'Parts must be a list of part objects.', 'part-selector' ), array( 'status' => 400 ) );
+			}
 			if ( count( $data['parts'] ) > 30 ) {
 				return new WP_Error( 'tgb_too_many_parts', __( 'Build exceeds the maximum allowable parts limit (30).', 'part-selector' ), array( 'status' => 400 ) );
 			}
 
 			foreach ( $data['parts'] as $p ) {
-				if ( ! is_array( $p ) ) continue;
-				$pid     = isset( $p['productId'] ) ? absint( $p['productId'] ) : 0;
-				$inst_id = isset( $p['instanceId'] ) ? sanitize_text_field( $p['instanceId'] ) : 'part-' . wp_generate_password( 6, false );
+				if ( ! is_array( $p ) ) {
+					return new WP_Error( 'tgb_invalid_payload', __( 'Each part entry must be an object.', 'part-selector' ), array( 'status' => 400 ) );
+				}
+
+				$pid = ( isset( $p['productId'] ) && is_numeric( $p['productId'] ) ) ? absint( $p['productId'] ) : 0;
+				if ( $pid <= 0 ) {
+					return new WP_Error( 'tgb_unavailable_product', __( 'One or more selected component products are not available.', 'part-selector' ), array( 'status' => 400 ) );
+				}
+
+				if ( null === self::get_public_product( $pid ) ) {
+					if ( ! empty( $preserved_part_pool[ $pid ] ) && $preserved_part_pool[ $pid ] > 0 ) {
+						$preserved_part_pool[ $pid ]--;
+					} else {
+						return new WP_Error(
+							'tgb_unavailable_product',
+							__( 'One or more selected component products are not available.', 'part-selector' ),
+							array( 'status' => 400 )
+						);
+					}
+				}
+
+				if ( array_key_exists( 'instanceId', $p ) && null !== $p['instanceId'] && '' !== $p['instanceId'] ) {
+					if ( ! is_scalar( $p['instanceId'] ) || is_bool( $p['instanceId'] ) ) {
+						return new WP_Error( 'tgb_invalid_instance_id', __( 'Part instanceId must be a string.', 'part-selector' ), array( 'status' => 400 ) );
+					}
+					$raw_inst = trim( (string) $p['instanceId'] );
+					if ( strlen( $raw_inst ) > self::MAX_IDENTIFIER_LENGTH ) {
+						return new WP_Error( 'tgb_invalid_instance_id', __( 'Part instanceId cannot exceed 64 characters.', 'part-selector' ), array( 'status' => 400 ) );
+					}
+					$inst_id = sanitize_text_field( $raw_inst );
+					if ( '' === $inst_id ) {
+						return new WP_Error( 'tgb_invalid_instance_id', __( 'Part instanceId is invalid.', 'part-selector' ), array( 'status' => 400 ) );
+					}
+				} else {
+					$inst_id = 'part-' . wp_generate_password( 6, false );
+				}
+
+				$px = 0;
+				if ( array_key_exists( 'x', $p ) && null !== $p['x'] ) {
+					if ( ! is_numeric( $p['x'] ) || ! is_finite( (float) $p['x'] ) || (float) $p['x'] < self::MIN_COORDINATE || (float) $p['x'] > self::MAX_COORDINATE ) {
+						return new WP_Error( 'tgb_invalid_coordinates', __( 'Part coordinates are outside supported limits.', 'part-selector' ), array( 'status' => 400 ) );
+					}
+					$px = (int) round( (float) $p['x'] );
+				}
+
+				$py = 0;
+				if ( array_key_exists( 'y', $p ) && null !== $p['y'] ) {
+					if ( ! is_numeric( $p['y'] ) || ! is_finite( (float) $p['y'] ) || (float) $p['y'] < self::MIN_COORDINATE || (float) $p['y'] > self::MAX_COORDINATE ) {
+						return new WP_Error( 'tgb_invalid_coordinates', __( 'Part coordinates are outside supported limits.', 'part-selector' ), array( 'status' => 400 ) );
+					}
+					$py = (int) round( (float) $p['y'] );
+				}
+
+				$pz = 20;
+				if ( array_key_exists( 'zIndex', $p ) && null !== $p['zIndex'] ) {
+					if ( ! is_numeric( $p['zIndex'] ) || ! is_finite( (float) $p['zIndex'] ) ) {
+						return new WP_Error( 'tgb_invalid_payload', __( 'Part zIndex must be a valid number.', 'part-selector' ), array( 'status' => 400 ) );
+					}
+					$pz = max( 1, min( 1000, (int) $p['zIndex'] ) );
+				}
 
 				$clean_parts[] = array(
 					'instanceId' => $inst_id,
 					'productId'  => $pid,
-					'x'          => isset( $p['x'] ) ? (int) round( (float) $p['x'] ) : 0,
-					'y'          => isset( $p['y'] ) ? (int) round( (float) $p['y'] ) : 0,
-					'zIndex'     => isset( $p['zIndex'] ) ? (int) $p['zIndex'] : 20,
+					'x'          => $px,
+					'y'          => $py,
+					'zIndex'     => $pz,
 				);
 			}
 		}
@@ -1146,8 +1638,18 @@ class TGB_Saved_Builds {
 			'parts'         => $clean_parts,
 		);
 
-		if ( ! empty( $data['sourceGuestId'] ) ) {
-			$clean_data['sourceGuestId'] = sanitize_text_field( $data['sourceGuestId'] );
+		if ( array_key_exists( 'sourceGuestId', $data ) && null !== $data['sourceGuestId'] && '' !== $data['sourceGuestId'] ) {
+			if ( ! is_scalar( $data['sourceGuestId'] ) || is_bool( $data['sourceGuestId'] ) ) {
+				return new WP_Error( 'tgb_invalid_guest_id', __( 'Invalid sourceGuestId.', 'part-selector' ), array( 'status' => 400 ) );
+			}
+			$raw_source_guest = trim( (string) $data['sourceGuestId'] );
+			if ( strlen( $raw_source_guest ) > self::MAX_IDENTIFIER_LENGTH ) {
+				return new WP_Error( 'tgb_invalid_guest_id', __( 'sourceGuestId cannot exceed 64 characters.', 'part-selector' ), array( 'status' => 400 ) );
+			}
+			$source_guest_id = sanitize_text_field( $raw_source_guest );
+			if ( '' !== $source_guest_id ) {
+				$clean_data['sourceGuestId'] = $source_guest_id;
+			}
 		}
 
 		return $clean_data;
@@ -1232,17 +1734,16 @@ class TGB_Saved_Builds {
 	 * concurrent write operations and strictly guarantee that the 10-build limit cannot be
 	 * exceeded, regardless of storage engine (MyISAM/InnoDB), indexes, or transaction isolation.
 	 *
-	 * If sourceGuestId is present, enforces atomic idempotency under lock to ensure duplicate
-	 * simultaneous requests create at most one post.
+	 * A completed guest import receipt makes retries idempotent under the same lock.
 	 *
-	 * If any failure occurs during metadata persistence, immediately deletes the post record
-	 * to prevent partial or corrupted records.
+	 * On a metadata write failure, removes the incomplete post and reports the error.
 	 *
 	 * @param int   $user_id Owner user ID.
 	 * @param array $data Validated data structure.
+	 * @param string $guest_import_fingerprint Server-generated receipt key for a guest draft.
 	 * @return int|WP_Error Created post ID.
 	 */
-	public static function persist_build_record( $user_id, $data ) {
+	public static function persist_build_record( $user_id, $data, $guest_import_fingerprint = '' ) {
 		global $wpdb;
 		$user_id = absint( $user_id );
 		if ( $user_id <= 0 ) {
@@ -1261,8 +1762,11 @@ class TGB_Saved_Builds {
 		$post_id = 0;
 
 		try {
-			// 1. Atomic idempotency check: if sourceGuestId is provided, check if already imported for this user.
-			if ( ! empty( $data['sourceGuestId'] ) ) {
+			// Imports require a verified receipt. Keep legacy deduplication for direct saves.
+			$has_receipt = '' !== $guest_import_fingerprint;
+			$dedup_key   = $has_receipt ? self::META_GUEST_IMPORT_FINGERPRINT : self::META_SOURCE_GUEST_ID;
+			$dedup_value = $has_receipt ? $guest_import_fingerprint : ( $data['sourceGuestId'] ?? '' );
+			if ( is_string( $dedup_value ) && '' !== $dedup_value ) {
 				$already_id = $wpdb->get_var(
 					$wpdb->prepare(
 						"SELECT p.ID FROM {$wpdb->posts} p
@@ -1271,8 +1775,8 @@ class TGB_Saved_Builds {
 						 LIMIT 1",
 						self::POST_TYPE,
 						$user_id,
-						self::META_SOURCE_GUEST_ID,
-						$data['sourceGuestId']
+						$dedup_key,
+						$dedup_value
 					)
 				);
 
@@ -1311,36 +1815,58 @@ class TGB_Saved_Builds {
 					'post_type'    => self::POST_TYPE,
 					'post_status'  => 'publish',
 					'post_author'  => $user_id,
-					'post_title'   => $data['name'],
+					'post_title'   => wp_slash( $data['name'] ),
 					'post_content' => '',
 				),
 				true
 			);
 
-			if ( is_wp_error( $post_id ) ) {
-				return $post_id;
+			if ( is_wp_error( $post_id ) || ! $post_id ) {
+				self::log_internal_exception(
+					'persist_build_record_insert',
+					$user_id,
+					is_wp_error( $post_id ) ? $post_id->get_error_message() : 'wp_insert_post returned 0'
+				);
+				return new WP_Error(
+					'tgb_save_failed',
+					__( 'Unable to save the build at this time. Please try again.', 'part-selector' ),
+					array( 'status' => 500 )
+				);
 			}
 
-			// 4. Update metadata.
-			update_post_meta( $post_id, self::META_SCHEMA_VERSION, 2 );
-			update_post_meta( $post_id, self::META_BASE_PRODUCT_ID, $data['baseProductId'] ?: 0 );
-			update_post_meta( $post_id, self::META_RAILS, $data['rails'] );
-			update_post_meta( $post_id, self::META_PARTS, $data['parts'] );
-			update_post_meta( $post_id, self::META_REVISION, 1 );
+			// Verify each required value before acknowledging a completed import.
+			$metadata = array(
+				self::META_SCHEMA_VERSION  => 2,
+				self::META_BASE_PRODUCT_ID => $data['baseProductId'] ?: 0,
+				self::META_RAILS           => $data['rails'],
+				self::META_PARTS           => $data['parts'],
+				self::META_REVISION        => 1,
+			);
+			if ( isset( $data['sourceGuestId'] ) && is_string( $data['sourceGuestId'] ) && '' !== $data['sourceGuestId'] ) {
+				$metadata[ self::META_SOURCE_GUEST_ID ] = $data['sourceGuestId'];
+			}
+			if ( '' !== $guest_import_fingerprint ) {
+				$metadata[ self::META_GUEST_IMPORT_FINGERPRINT ] = $guest_import_fingerprint;
+			}
 
-			if ( ! empty( $data['sourceGuestId'] ) ) {
-				update_post_meta( $post_id, self::META_SOURCE_GUEST_ID, sanitize_text_field( $data['sourceGuestId'] ) );
+			foreach ( $metadata as $key => $value ) {
+				update_post_meta( $post_id, $key, wp_slash( $value ) );
+				$expected = is_array( $value ) ? $value : (string) $value;
+				if ( get_post_meta( $post_id, $key, true ) !== $expected ) {
+					throw new RuntimeException( 'Could not persist build metadata: ' . $key );
+				}
 			}
 
 			return $post_id;
 
 		} catch ( Throwable $t ) {
-			if ( $post_id > 0 ) {
+			if ( is_int( $post_id ) && $post_id > 0 ) {
 				wp_delete_post( $post_id, true );
 			}
+			self::log_internal_exception( 'persist_build_record', $user_id, $t );
 			return new WP_Error(
 				'tgb_save_failed',
-				$t->getMessage(),
+				__( 'Unable to save the build at this time. Please try again.', 'part-selector' ),
 				array( 'status' => 500 )
 			);
 		} finally {
@@ -1360,19 +1886,28 @@ class TGB_Saved_Builds {
 		$post_id = wp_update_post(
 			array(
 				'ID'         => $build_id,
-				'post_title' => $data['name'],
+				'post_title' => wp_slash( $data['name'] ),
 			),
 			true
 		);
 
-		if ( is_wp_error( $post_id ) ) {
-			return $post_id;
+		if ( is_wp_error( $post_id ) || ! $post_id ) {
+			self::log_internal_exception(
+				'update_build_record',
+				get_current_user_id(),
+				is_wp_error( $post_id ) ? $post_id->get_error_message() : 'wp_update_post returned 0'
+			);
+			return new WP_Error(
+				'tgb_update_failed',
+				__( 'Unable to update the build at this time. Please try again.', 'part-selector' ),
+				array( 'status' => 500 )
+			);
 		}
 
 		update_post_meta( $build_id, self::META_SCHEMA_VERSION, 2 );
 		update_post_meta( $build_id, self::META_BASE_PRODUCT_ID, $data['baseProductId'] ?: 0 );
-		update_post_meta( $build_id, self::META_RAILS, $data['rails'] );
-		update_post_meta( $build_id, self::META_PARTS, $data['parts'] );
+		update_post_meta( $build_id, self::META_RAILS, wp_slash( $data['rails'] ) );
+		update_post_meta( $build_id, self::META_PARTS, wp_slash( $data['parts'] ) );
 		update_post_meta( $build_id, self::META_REVISION, $new_revision );
 
 		return true;

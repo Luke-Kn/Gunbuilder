@@ -108,7 +108,7 @@ export class TGB_Renderer {
         } else if ("invalid" === initialData.status) {
             this.showInvalidState(initialData.message);
         } else if ("ready" === initialData.status && initialData.product) {
-            this.loadAndRenderBaseGun(initialData.product);
+            return this.loadAndRenderBaseGun(initialData.product);
         } else {
             this.showEmptyState();
         }
