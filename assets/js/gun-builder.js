@@ -270,14 +270,18 @@ import { TGB_ExportManager } from "./gun-builder-export.js";
         const hasSavedBuildDeepLink = (urlParams.has("saved_build_id") && urlParams.get("saved_build_id").trim() !== "");
         const savedBuildId = hasSavedBuildDeepLink ? parseInt(urlParams.get("saved_build_id"), 10) : 0;
 
-        const hasSavedBuildSession = (sessionStorage.getItem('current_build') && sessionStorage.getItem('current_build').trim() !== "");
+        let hasSavedBuildSession = (sessionStorage.getItem('current_build') && sessionStorage.getItem('current_build').trim() !== "");
         const savedSessionBuildId = hasSavedBuildSession ? parseInt(sessionStorage.getItem('current_build'), 10) : 0;
 
-        sessionStorage.getItem('current_build')
 
         const hasDeepLink = urlParams.has("product_id") && urlParams.get("product_id").trim() !== "";
         const deepLinkId = hasDeepLink ? parseInt(urlParams.get("product_id"), 10) : 0;
 
+            if(hasDeepLink){
+                hasSavedBuildSession = false
+                sessionStorage.removeItem('current_build')
+            }
+            
         if (hasShareDeepLink && shareToken !== "") {
             // Shared read-only build takes top precedence for visitors opening a share link
             try {
@@ -316,6 +320,7 @@ import { TGB_ExportManager } from "./gun-builder-export.js";
                     active.rails = [];
                     active.parts = [];
                     guestBuildManager.saveWorkspace();
+                    productSelection.switchCategory(64)
                 }
                 try {
                     window.history.replaceState({}, document.title, window.location.pathname);

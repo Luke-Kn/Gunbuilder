@@ -295,7 +295,7 @@ export class TGB_ProductSelection {
      */
     async switchCategory(categoryKey, forceRefresh = false) {
 
-        
+       
         categoryKey = String(categoryKey);
         // Cancel any pending in-flight request
         if (this.activeAbortController) {
@@ -346,6 +346,8 @@ export class TGB_ProductSelection {
 
         this.hideStatus();
 
+        
+
         // Check in-memory cache
         if (!forceRefresh && this.categoryCache.has(cacheKey)) {
             const cached = this.categoryCache.get(cacheKey);
@@ -359,10 +361,7 @@ export class TGB_ProductSelection {
 
         // If selecting a part category or rails but no Base Gun selected yet
                    
-                    if (!sessionStorage.getItem("current_build") && !new URLSearchParams().get('product_id')) {
-                    this.showStatus("Choose a base platform above to begin selecting compatible components.", false);
-                    return;
-                }
+
 
 
         // Fresh fetch
@@ -375,7 +374,6 @@ export class TGB_ProductSelection {
         if (this.actionsEl) {
             this.actionsEl.style.display = "none";
         }
-
         try {
             let res;
             if (targetQueryKey === "base_gun") {
